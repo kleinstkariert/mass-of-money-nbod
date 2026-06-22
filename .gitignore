@@ -1,0 +1,43 @@
+# Build outputs
+bin/
+obj/
+out/
+build/
+*.exe
+*.dll
+*.pdb
+*.obj
+*.o
+*.ptx
+*.cubin
+
+# Visual Studio / .NET
+.vs/
+*.user
+*.suo
+*.cache
+*.nupkg
+
+# vvvv gamma
+*.vl.doc
+*.autosave
+
+# CUDA
+*.i
+*.ii
+*.cudafe*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+
+# Local data (keep samples only in repo)
+data/custom/*
+!data/custom/.gitkeep
+!data/custom/README.md
+
+# Secrets
+.env
+*.env
