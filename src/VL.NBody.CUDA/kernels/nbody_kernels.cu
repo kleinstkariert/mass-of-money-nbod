@@ -5,7 +5,6 @@ extern "C" __global__ void calculate_forces(
     const float4* __restrict__ pos,
     float4* __restrict__ acc,
     const int numBodies,
-    const float timeStep,
     const float gravity,
     const float softening)
 {
@@ -15,7 +14,7 @@ extern "C" __global__ void calculate_forces(
         return;
 
     const float4 mypos = pos[gtid];
-    float4 Fi = make_float4(0.f, 0.f, 0.f, 0.f);
+    float4 ai = make_float4(0.f, 0.f, 0.f, 0.f);
     const float softeningSq = softening * softening;
 
     for (int tile = 0; tile < (numBodies + blockDim.x - 1) / blockDim.x; tile++)
@@ -31,20 +30,21 @@ extern "C" __global__ void calculate_forces(
                 continue;
 
             const float4 other = shPosition[j];
-            float rx = other.x - mypos.x;
-            float ry = other.y - mypos.y;
-            float rz = other.z - mypos.z;
+            const float rx = other.x - mypos.x;
+            const float ry = other.y - mypos.y;
+            const float rz = other.z - mypos.z;
             const float distSq = rx * rx + ry * ry + rz * rz + softeningSq;
-            const float dist = sqrtf(distSq);
-            const float F = timeStep * gravity * mypos.w * other.w / (distSq * dist);
-            Fi.x += F * rx;
-            Fi.y += F * ry;
-            Fi.z += F * rz;
+            const float invDist = rsqrtf(distSq);
+            const float invDist3 = invDist * invDist * invDist;
+            const float scale = gravity * other.w * invDist3;
+            ai.x += scale * rx;
+            ai.y += scale * ry;
+            ai.z += scale * rz;
         }
         __syncthreads();
     }
 
-    acc[gtid] = Fi;
+    acc[gtid] = ai;
 }
 
 extern "C" __global__ void update(
@@ -58,10 +58,9 @@ extern "C" __global__ void update(
     if (i >= numBodies)
         return;
 
-    const float invMass = 1.f / pos[i].w;
-    vel[i].x += acc[i].x * invMass;
-    vel[i].y += acc[i].y * invMass;
-    vel[i].z += acc[i].z * invMass;
+    vel[i].x += timeStep * acc[i].x;
+    vel[i].y += timeStep * acc[i].y;
+    vel[i].z += timeStep * acc[i].z;
     pos[i].x += timeStep * vel[i].x;
     pos[i].y += timeStep * vel[i].y;
     pos[i].z += timeStep * vel[i].z;

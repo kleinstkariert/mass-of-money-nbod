@@ -10,7 +10,8 @@ public sealed class NBodySimulation : IDisposable
     readonly CudaNBodySolver solver = new();
 
     /// <summary>
-    /// Main simulation node. Auto-creates the ring test when GPU is ready and body count is zero.
+    /// Main simulation node. Bang <paramref name="loadBodies"/> after CSV parse to upload a dataset.
+    /// Auto-creates the ring test when GPU is ready, body count is zero, and no CSV load is requested.
     /// </summary>
     public void Update(
         out bool isGpuReady,
@@ -20,6 +21,13 @@ public sealed class NBodySimulation : IDisposable
         float deltaTime,
         float gravity,
         float timeScale,
+        Spread<Vector3> bodyPositions,
+        Spread<Vector3> bodyVelocities,
+        Spread<float> bodyMasses,
+        bool loadBodies,
+        Spread<Vector3> impulses,
+        float impulseStrength,
+        float softening = 2f,
         int ringBodyCount = 512,
         float ringRadius = 10f,
         bool forceRingSetup = false)
@@ -32,15 +40,21 @@ public sealed class NBodySimulation : IDisposable
         if (!isGpuReady)
             return;
 
-        if (forceRingSetup || bodyCount == 0)
-            solver.SetRing(ringBodyCount, ringRadius);
+        if (loadBodies && bodyPositions.Count > 0)
+            solver.SetBodies(bodyPositions, bodyVelocities, bodyMasses);
+        else if (forceRingSetup || bodyCount == 0)
+            solver.SetRing(ringBodyCount, ringRadius, gravity);
 
         bodyCount = solver.BodyCount;
         if (bodyCount == 0)
             return;
 
-        solver.Step(deltaTime, gravity, timeScale);
+        if (impulseStrength != 0f && impulses.Count > 0)
+            solver.ApplyImpulses(impulses, impulseStrength);
+
+        solver.Step(deltaTime, gravity, timeScale, softening);
         positions = solver.DownloadPositions();
+        bodyCount = solver.BodyCount;
     }
 
     public void Dispose() => solver.Dispose();

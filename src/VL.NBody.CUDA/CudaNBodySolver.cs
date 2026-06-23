@@ -80,7 +80,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         }
     }
 
-    public void SetRing(int bodyCount, float radius)
+    public void SetRing(int bodyCount, float radius, float gravity)
     {
         if (!ready)
             throw new InvalidOperationException(lastError.Length > 0 ? lastError : "CUDA is not available.");
@@ -92,6 +92,10 @@ sealed unsafe class CudaNBodySolver : IDisposable
         var velocities = new SpreadBuilder<Vector3>(bodyCount);
         var masses = new SpreadBuilder<float>(bodyCount);
 
+        // Rough circular-orbit speed for a uniform ring (not a stable equilibrium, but sane for GPU smoke test).
+        var totalMass = bodyCount;
+        var orbitSpeed = MathF.Sqrt(MathF.Max(gravity, 1e-6f) * totalMass / MathF.Max(radius, 1e-6f)) * 0.95f;
+
         for (var i = 0; i < bodyCount; i++)
         {
             var angle = (float)(2.0 * Math.PI * i / bodyCount);
@@ -99,7 +103,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
             var y = radius * MathF.Sin(angle);
             var tangent = new Vector3(-MathF.Sin(angle), MathF.Cos(angle), 0f);
             positions.Add(new Vector3(x, y, 0f));
-            velocities.Add(tangent * 0.05f);
+            velocities.Add(tangent * orbitSpeed);
             masses.Add(1f);
         }
 
@@ -124,13 +128,13 @@ sealed unsafe class CudaNBodySolver : IDisposable
             var v = velocities[i];
             var m = masses[i];
             hostPos[i] = new float4(p.X, p.Y, p.Z, m);
-            hostVel[i] = new float4(v.X, v.Y, v.Z, m);
+            hostVel[i] = new float4(v.X, v.Y, v.Z, 0f);
         }
 
         UploadAll();
     }
 
-    public void Step(float deltaTime, float gravity, float timeScale, float softening = 0.01f)
+    public void Step(float deltaTime, float gravity, float timeScale, float softening = 2f)
     {
         if (!ready || bodyCount == 0)
             return;
@@ -155,7 +159,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         nint dAcc = accDevice;
 
         Launch(forceKernel, blocks, threads, shared,
-            dPos, dAcc, n, timeStep, grav, soft);
+            dPos, dAcc, n, grav, soft);
 
         nint dVel = velDevice;
         Launch(updateKernel, blocks, threads, 0,
