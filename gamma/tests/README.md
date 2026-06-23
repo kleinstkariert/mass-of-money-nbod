@@ -1,5 +1,7 @@
 # Gamma test patches
 
+See **`docs/gamma-integration.md`** for wiring `NBodySimulation` in Gamma 7.2.
+
 Planned patches:
 
 | Patch | Purpose |

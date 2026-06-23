@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Document xmlns:p="property" xmlns:r="reflection" Id="MoMNBodyCudaLib" LanguageVersion="2024.6.7" Version="0.128">
+  <NugetDependency Id="CoreLib" Location="VL.CoreLib" Version="2024.6.7" />
+  <Patch Id="NBodyCudaPatch">
+    <Canvas Id="NBodyCudaCanvas" DefaultCategory="NBody.CUDA" CanvasType="FullCategory" />
+  </Patch>
+</Document>

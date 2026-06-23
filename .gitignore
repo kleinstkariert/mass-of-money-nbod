@@ -3,13 +3,23 @@ bin/
 obj/
 out/
 build/
+lib/*.dll
+lib/*.pdb
+lib/*.xml
 *.exe
 *.dll
 *.pdb
 *.obj
 *.o
-*.ptx
 *.cubin
+
+# CUDA (keep embedded Gamma PTX in repo)
+*.ptx
+!src/VL.NBody.CUDA/kernels/nbody_kernels.ptx
+
+# VL dev artifacts
+src/VL.NBody.CUDA/_ref_cuda/
+src/VL.NBody.CUDA/_ref_cudacli/
 
 # Visual Studio / .NET
 .vs/
@@ -22,7 +32,7 @@ build/
 *.vl.doc
 *.autosave
 
-# CUDA
+# CUDA intermediates
 *.i
 *.ii
 *.cudafe*

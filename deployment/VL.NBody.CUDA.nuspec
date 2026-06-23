@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2011/10/nuspec.xsd">
+  <metadata>
+    <id>VL.NBody.CUDA</id>
+    <version>0.1.0-alpha</version>
+    <title>VL.NBody.CUDA</title>
+    <authors>kleinstkariert</authors>
+    <projectUrl>https://github.com/kleinstkariert/mass-of-money-nbod</projectUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <description>N-body simulation nodes for vvvv gamma (Mass of Money / Schaufler).</description>
+    <tags>VL vvvv cuda nbody schaufler</tags>
+    <license type="expression">MIT</license>
+    <readme>docs\README.md</readme>
+    <dependencies>
+      <dependency id="VL.Core" version="2024.6.7" />
+    </dependencies>
+  </metadata>
+  <files>
+    <file src="..\lib\VL.NBody.CUDA.dll" target="lib\net8.0-windows\" />
+    <file src="..\src\VL.NBody.CUDA\VL.NBody.CUDA.vl" target="" />
+    <file src="..\src\VL.NBody.CUDA\help\**" target="help\" />
+    <file src="..\src\VL.NBody.CUDA\docs\README.md" target="docs\" />
+  </files>
+</package>

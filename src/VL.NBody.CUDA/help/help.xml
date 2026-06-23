@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Help>
+  <Topic Name="NBody.CUDA" TopicPath="NBody.CUDA">
+    <Title>NBody CUDA (Mass of Money)</Title>
+    <Description>Two-body N-body simulation nodes for Schaufler Mass of Money.</Description>
+  </Topic>
+</Help>

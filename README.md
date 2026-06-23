@@ -23,7 +23,8 @@ scripts/        Build and validation helpers
 
 - [x] Project scaffold
 - [ ] Standalone CUDA N-body validation
-- [ ] Gamma test patches
+- [x] Gamma VL library (`VL.NBody.CUDA`, GPU N-body + real-time pins)
+- [ ] Gamma test patch with visualization
 - [ ] Custom CSV dataset loader
 - [ ] Design exploration patches
 

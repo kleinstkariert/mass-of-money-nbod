@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <RootNamespace>VL.NBody.CUDA</RootNamespace>
+    <AssemblyName>VL.NBody.CUDA</AssemblyName>
+    <OutputPath>..\..\lib\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="_ref_cuda\**" />
+    <Compile Remove="_ref_cudacli\**" />
+    <None Remove="_ref_cuda\**" />
+    <None Remove="_ref_cudacli\**" />
+    <EmbeddedResource Remove="_ref_cuda\**" />
+    <EmbeddedResource Remove="_ref_cudacli\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="VL.Core" Version="2024.6.7" />
+    <PackageReference Include="Stride.Core.Mathematics" Version="4.2.0.2122" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="kernels\nbody_kernels.ptx" Condition="Exists('kernels\nbody_kernels.ptx')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="VL.Core" />
+    <Using Include="VL.Core.Import" />
+    <Using Include="VL.Lib.Collections" />
+    <Using Include="Stride.Core.Mathematics" />
+  </ItemGroup>
+
+</Project>
