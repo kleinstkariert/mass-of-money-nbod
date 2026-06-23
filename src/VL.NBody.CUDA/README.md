@@ -6,8 +6,9 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler).
 
 | Node | Description |
 |------|-------------|
-| `NBodySimulation` | GPU simulation state |
-| `SetRingTest` | Ring layout for sanity (default N=512) |
+| `NBodySimulation` | GPU simulation + `Positions Buffer` for Fuse |
+| `Positions Buffer` | Stride structured float4 buffer (zero-copy render) |
+| `Debug Readback` | Optional CPU spread (off by default) |
 | `SetBodies` | Upload pos / vel / mass spreads |
 | `Step` | `deltaTime`, `gravity`, `timeScale` |
 | `ApplyImpulses` | Velocity kicks + `impulseStrength` |

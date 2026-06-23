@@ -1,3 +1,5 @@
+using Stride.Graphics;
+
 namespace VL.NBody.CUDA;
 
 /// <summary>
@@ -10,14 +12,16 @@ public sealed class NBodySimulation : IDisposable
     readonly CudaNBodySolver solver = new();
 
     /// <summary>
-    /// Main simulation node. Bang <paramref name="loadBodies"/> after CSV parse to upload a dataset.
-    /// Auto-creates the ring test when GPU is ready, body count is zero, and no CSV load is requested.
+    /// Main simulation node. Wire <paramref name="graphicsDevice"/> from Stride and connect
+    /// <see cref="positionsBuffer"/> to Fuse <c>BufferToRenderEntity</c> for zero-copy rendering.
     /// </summary>
     public void Update(
         out bool isGpuReady,
         out int bodyCount,
         out Spread<Vector3> positions,
+        out Stride.Graphics.Buffer? positionsBuffer,
         out string initError,
+        GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
         float timeScale,
@@ -27,6 +31,7 @@ public sealed class NBodySimulation : IDisposable
         bool loadBodies,
         Spread<Vector3> impulses,
         float impulseStrength,
+        bool debugReadback = false,
         float softening = 2f,
         int ringBodyCount = 512,
         float ringRadius = 10f,
@@ -36,9 +41,13 @@ public sealed class NBodySimulation : IDisposable
         initError = solver.LastError;
         bodyCount = solver.BodyCount;
         positions = Spread.Create<Vector3>();
+        positionsBuffer = null;
 
         if (!isGpuReady)
             return;
+
+        if (graphicsDevice != null)
+            solver.BindRenderDevice(graphicsDevice);
 
         if (loadBodies && bodyPositions.Count > 0)
             solver.SetBodies(bodyPositions, bodyVelocities, bodyMasses);
@@ -53,7 +62,9 @@ public sealed class NBodySimulation : IDisposable
             solver.ApplyImpulses(impulses, impulseStrength);
 
         solver.Step(deltaTime, gravity, timeScale, softening);
-        positions = solver.DownloadPositions();
+        positionsBuffer = solver.PositionsBuffer;
+        if (debugReadback)
+            positions = solver.DownloadPositions();
         bodyCount = solver.BodyCount;
     }
 

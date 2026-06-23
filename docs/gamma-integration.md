@@ -10,33 +10,32 @@ dotnet build -c Release
 
 ## Register library
 
-Document dependency → folder `src\VL.NBody.CUDA` (or local nupkg).
+Dependencies → Files → `lib\VL.NBody.CUDA.dll` (do **not** use the VL NuGet package).
 
-## Nodes (`NBody.CUDA`)
+## Nodes (`NBody`)
 
 | Pin | Type | Notes |
 |-----|------|-------|
+| `Graphics Device` | Stride GraphicsDevice | required for GPU render buffer |
+| `Positions Buffer` | Stride Buffer | float4 `(x,y,z,mass)` — wire to Fuse |
+| `Debug Readback` | bool | optional CPU spread for debugging |
+| `Positions` | Spread Vector3 | only filled when `Debug Readback` is true |
 | `IsGpuReady` | bool | needs PTX + CUDA driver |
-| `SetRingTest` | int bodyCount (default 512) | GPU sanity layout |
-| `SetBodies` | Spread pos/vel/mass | from CSV parser in patch |
-| `Step` | deltaTime, **gravity**, **timeScale** | real-time sliders |
-| `ApplyImpulses` | Spread Vector3, **impulseStrength** | on dataset change |
-| `GetPositions` | Spread Vector3 | debug; later Fuse buffer |
+| `Step` | deltaTime, gravity, timeScale, softening | per-frame |
+| `Load Bodies` | bang + pos/vel/mass spreads | from patch |
+| `Force Ring Setup` | bang | ring test layout |
 
-## Suggested patch
+## Fuse render (no readback)
 
-1. `OnOpen` → `SetRingTest` (512) or `SetBodies` from CSV  
-2. Each frame: `Step(1/60, gravity, timeScale)`  
-3. On data bang: `ApplyImpulses`  
-4. **Fuse:** `GetPositions` → upload to `StructuredBuffer` → `BufferToRenderEntity`  
-   (next: direct GPU buffer, skip readback)
+1. Add dependencies: `VL.Fuse`, `VL.Fuse_HDE_Plugin`, `VL.Stride`
+2. `NBodySimulation` → `Graphics Device` from Stride `GraphicsDevice` node
+3. `Positions Buffer` → Fuse `BufferToRenderEntity` → `Position Buffer` input
+4. Element type: **Vector4** (mass in `.W`, ignored by renderer)
+5. Add sprite/material + `RootScene` as usual for Fuse particles
+6. Leave `Debug Readback` false — do not use the `Positions` spread for rendering
 
-## Fuse
-
-- `Fuse.Compute.Attribute.Buffer.BufferToRenderEntity`  
-- `Fuse.Particles` for size/color attributes  
-- Help: `VL.Fuse` → Particles / Indirect Renderer
+Help: F1 → search `BufferToRenderEntity` or `Indirect Renderer`.
 
 ## Dependencies
 
-`VL.CoreLib`, `VL.Stride`, `VL.Fuse`, `VL.NBody.CUDA`, `VL.Nvidia.CUDA` (future buffer interop)
+`VL.CoreLib`, `VL.Stride`, `VL.Fuse`, `VL.NBody.CUDA.dll`

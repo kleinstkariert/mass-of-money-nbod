@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using Stride.Graphics;
 
 namespace VL.NBody.CUDA;
 
@@ -18,6 +19,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint velDevice;
     nint accDevice;
     nint impulseDevice;
+    CudaInteropBuffer? posInterop;
+    GraphicsDevice? renderDevice;
     int bodyCount;
     int deviceIndex;
     float4[] hostPos = [];
@@ -29,6 +32,9 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public bool IsReady => ready;
     public string LastError => lastError;
     public int BodyCount => bodyCount;
+    public Stride.Graphics.Buffer? PositionsBuffer => posInterop?.StrideBuffer;
+
+    public void BindRenderDevice(GraphicsDevice device) => renderDevice = device;
 
     public CudaNBodySolver()
     {
@@ -151,19 +157,27 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         CudaDriver.Check(CudaDriver.cuMemsetD8_v2(accDevice, 0, (ulong)(bodyCount * Float4Bytes)));
 
-        int n = bodyCount;
-        float timeStep = dt;
-        float grav = gravity;
-        float soft = softening;
-        nint dPos = posDevice;
-        nint dAcc = accDevice;
+        var mappedPos = MapPositions();
+        try
+        {
+            int n = bodyCount;
+            float timeStep = dt;
+            float grav = gravity;
+            float soft = softening;
+            nint dPos = mappedPos;
+            nint dAcc = accDevice;
 
-        Launch(forceKernel, blocks, threads, shared,
-            dPos, dAcc, n, grav, soft);
+            Launch(forceKernel, blocks, threads, shared,
+                dPos, dAcc, n, grav, soft);
 
-        nint dVel = velDevice;
-        Launch(updateKernel, blocks, threads, 0,
-            dPos, dVel, dAcc, n, timeStep);
+            nint dVel = velDevice;
+            Launch(updateKernel, blocks, threads, 0,
+                dPos, dVel, dAcc, n, timeStep);
+        }
+        finally
+        {
+            UnmapPositions();
+        }
     }
 
     public void ApplyImpulses(Spread<Vector3> impulses, float impulseStrength)
@@ -199,9 +213,17 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         EnsureContext();
 
-        fixed (float4* dst = hostPos)
+        var mappedPos = MapPositions();
+        try
         {
-            CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2((nint)dst, posDevice, (ulong)(bodyCount * Float4Bytes)));
+            fixed (float4* dst = hostPos)
+            {
+                CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2((nint)dst, mappedPos, (ulong)(bodyCount * Float4Bytes)));
+            }
+        }
+        finally
+        {
+            UnmapPositions();
         }
 
         var builder = new SpreadBuilder<Vector3>(bodyCount);
@@ -212,7 +234,9 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     void Allocate(int count)
     {
-        if (bodyCount == count && posDevice != 0)
+        var wantInterop = renderDevice != null;
+        var hasInterop = posInterop != null;
+        if (bodyCount == count && velDevice != 0 && hasInterop == wantInterop && (!wantInterop ? posDevice != 0 : hasInterop))
             return;
 
         FreeDevice();
@@ -220,7 +244,16 @@ sealed unsafe class CudaNBodySolver : IDisposable
         hostPos = new float4[count];
         hostVel = new float4[count];
 
-        CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out posDevice, (ulong)(count * Float4Bytes)));
+        if (renderDevice != null)
+        {
+            posInterop ??= new CudaInteropBuffer();
+            posInterop.Ensure(renderDevice, count);
+        }
+        else
+        {
+            CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out posDevice, (ulong)(count * Float4Bytes)));
+        }
+
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out velDevice, (ulong)(count * Float4Bytes)));
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out accDevice, (ulong)(count * Float4Bytes)));
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out impulseDevice, (ulong)(count * Float4Bytes)));
@@ -228,12 +261,32 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     void UploadAll()
     {
-        fixed (float4* p = hostPos)
-        fixed (float4* v = hostVel)
+        var mappedPos = MapPositions();
+        try
         {
-            CudaDriver.Check(CudaDriver.cuMemcpyHtoD_v2(posDevice, (nint)p, (ulong)(bodyCount * Float4Bytes)));
-            CudaDriver.Check(CudaDriver.cuMemcpyHtoD_v2(velDevice, (nint)v, (ulong)(bodyCount * Float4Bytes)));
+            fixed (float4* p = hostPos)
+            fixed (float4* v = hostVel)
+            {
+                CudaDriver.Check(CudaDriver.cuMemcpyHtoD_v2(mappedPos, (nint)p, (ulong)(bodyCount * Float4Bytes)));
+                CudaDriver.Check(CudaDriver.cuMemcpyHtoD_v2(velDevice, (nint)v, (ulong)(bodyCount * Float4Bytes)));
+            }
         }
+        finally
+        {
+            UnmapPositions();
+        }
+    }
+
+    nint MapPositions()
+    {
+        if (posInterop != null)
+            return posInterop.MapDevicePointer();
+        return posDevice;
+    }
+
+    void UnmapPositions()
+    {
+        posInterop?.Unmap();
     }
 
     static void Launch(nint kernel, uint gridX, uint blockX, uint sharedBytes, params object[] args)
@@ -297,6 +350,9 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     void FreeDevice()
     {
+        posInterop?.Dispose();
+        posInterop = null;
+
         if (posDevice != 0) CudaDriver.cuMemFree_v2(posDevice);
         if (velDevice != 0) CudaDriver.cuMemFree_v2(velDevice);
         if (accDevice != 0) CudaDriver.cuMemFree_v2(accDevice);
@@ -329,7 +385,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
     }
 }
 
-static class CudaDriver
+static unsafe class CudaDriver
 {
     public const int CUDA_SUCCESS = 0;
 
@@ -387,6 +443,21 @@ static class CudaDriver
         nint stream,
         nint kernelParams,
         nint extra);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuGraphicsD3D11RegisterResource(out nint pCudaResource, nint pD3DResource, uint flags);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuGraphicsUnregisterResource(nint resource);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuGraphicsMapResources(uint count, nint* resources, nint stream);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuGraphicsUnmapResources(uint count, nint* resources, nint stream);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuGraphicsResourceGetMappedPointer(out nint pDevicePointer, out ulong pSize, nint resource);
 
     public static void Check(int result)
     {
