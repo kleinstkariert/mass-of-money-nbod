@@ -4,32 +4,33 @@ $src = Join-Path $root "src\VL.NBody.CUDA"
 $out = Join-Path $root "deployment\output"
 
 function Resolve-NuGetExe {
-    if ($env:VL_NUGET_EXE -and (Test-Path $env:VL_NUGET_EXE)) {
-        return $env:VL_NUGET_EXE
+    if ($env:NUGET_EXE -and (Test-Path $env:NUGET_EXE)) {
+        return $env:NUGET_EXE
     }
 
-    $gammaCandidates = @(
+    $candidates = @(
         "C:\Program Files\vvvv\vvvv_gamma_7.2-win-x64\tools\NuGet.exe",
         "C:\Program Files\vvvv\vvvv_gamma_7.2-win-x64\packs\dependencies\tools\NuGet.exe"
     )
-    foreach ($candidate in $gammaCandidates) {
-        if (Test-Path $candidate) {
-            return $candidate
+
+    foreach ($path in $candidates) {
+        if (Test-Path $path) {
+            return $path
         }
     }
 
-    $cmd = Get-Command nuget -ErrorAction SilentlyContinue
-    if ($cmd) {
-        return $cmd.Source
+    $onPath = Get-Command nuget -ErrorAction SilentlyContinue
+    if ($onPath) {
+        return $onPath.Source
     }
 
     throw @"
-nuget.exe not found.
+NuGet.exe not found.
 
-Gamma ships NuGet at:
-  C:\Program Files\vvvv\vvvv_gamma_7.2-win-x64\tools\NuGet.exe
-
-Set VL_NUGET_EXE to your nuget.exe path, or run this script from Gamma's commandline.
+Options:
+  1. Run this script from Gamma's commandline (has NuGet on PATH), or
+  2. Set NUGET_EXE to your NuGet.exe path, or
+  3. Install Gamma 7.2 at the default path (tools\NuGet.exe).
 "@
 }
 
