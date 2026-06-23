@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Document xmlns:p="property" xmlns:r="reflection" Id="MoMNBodyCudaLib" LanguageVersion="2024.6.7" Version="0.128">
-  <NugetDependency Id="CoreLib" Location="VL.CoreLib" Version="2024.6.7" />
+<Document xmlns:p="property" xmlns:r="reflection" Id="MoMNBodyCudaLib" LanguageVersion="2024.6.6" Version="0.128">
+  <NugetDependency Id="CoreLib" Location="VL.CoreLib" Version="2024.6.6" />
   <Patch Id="NBodyCudaPatch">
     <Canvas Id="NBodyCudaCanvas" DefaultCategory="NBody.CUDA" CanvasType="FullCategory" />
   </Patch>
+  <PlatformDependency Id="K8mNBodyCudaLibDep1" Location="./lib/net8.0-windows8.0/VL.NBody.CUDA.dll" IsForward="true" />
 </Document>

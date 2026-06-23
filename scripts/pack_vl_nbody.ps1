@@ -41,6 +41,21 @@ Push-Location $src
 dotnet build -c Release
 Pop-Location
 
+$dll = Join-Path $root "lib\VL.NBody.CUDA.dll"
+if (-not (Test-Path $dll)) {
+    throw "Build output missing: $dll"
+}
+
+$sourceRoot = Join-Path $root "deployment\VL.NBody.CUDA"
+$libOut = Join-Path $sourceRoot "lib\net8.0-windows8.0"
+New-Item -ItemType Directory -Force -Path $libOut | Out-Null
+Copy-Item -Force $dll (Join-Path $libOut "VL.NBody.CUDA.dll")
+Copy-Item -Force (Join-Path $src "VL.NBody.CUDA.vl") (Join-Path $sourceRoot "VL.NBody.CUDA.vl")
+if (Test-Path (Join-Path $sourceRoot "help")) { Remove-Item -Recurse -Force (Join-Path $sourceRoot "help") }
+Copy-Item -Recurse -Force (Join-Path $src "help") (Join-Path $sourceRoot "help")
+New-Item -ItemType Directory -Force -Path (Join-Path $sourceRoot "docs") | Out-Null
+Copy-Item -Force (Join-Path $src "docs\README.md") (Join-Path $sourceRoot "docs\README.md")
+
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-& $nuget pack (Join-Path $root "deployment\VL.NBody.CUDA.nuspec") -OutputDirectory $out -Version 0.1.0-alpha -Properties Configuration=Release
+& $nuget pack (Join-Path $root "deployment\VL.NBody.CUDA\VL.NBody.CUDA.nuspec") -OutputDirectory $out -Version 0.1.0-alpha -Properties Configuration=Release
 Write-Host "Package: $out\VL.NBody.CUDA.0.1.0-alpha.nupkg"

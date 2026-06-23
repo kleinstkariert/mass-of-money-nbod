@@ -19,11 +19,15 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint accDevice;
     nint impulseDevice;
     int bodyCount;
+    int deviceIndex;
     float4[] hostPos = [];
     float4[] hostVel = [];
     bool ready;
+    bool ownsContext;
+    string lastError = "";
 
     public bool IsReady => ready;
+    public string LastError => lastError;
     public int BodyCount => bodyCount;
 
     public CudaNBodySolver()
@@ -36,12 +40,28 @@ sealed unsafe class CudaNBodySolver : IDisposable
         try
         {
             CudaDriver.Check(CudaDriver.cuInit(0));
-            CudaDriver.Check(CudaDriver.cuDeviceGet(out var device, 0));
-            CudaDriver.Check(CudaDriver.cuCtxCreate_v2(out context, 0, device));
+            CudaDriver.Check(CudaDriver.cuDeviceGet(out deviceIndex, 0));
+
+            // Share Gamma/Stride's primary CUDA context instead of creating a competing one.
+            var primary = CudaDriver.cuDevicePrimaryCtxRetain(out context, deviceIndex);
+            if (primary == CudaDriver.CUDA_SUCCESS)
+            {
+                ownsContext = false;
+            }
+            else
+            {
+                CudaDriver.Check(CudaDriver.cuCtxCreate_v2(out context, 0, deviceIndex));
+                ownsContext = true;
+            }
+
+            CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
 
             var ptx = LoadEmbeddedPtx();
             if (ptx == null)
+            {
+                lastError = "Embedded PTX not found. Run scripts\\build_nbody_ptx.ps1";
                 return false;
+            }
 
             fixed (byte* ptxPtr = ptx)
             {
@@ -53,16 +73,45 @@ sealed unsafe class CudaNBodySolver : IDisposable
             CudaDriver.Check(CudaDriver.cuModuleGetFunction(out impulseKernel, module, "apply_impulses"));
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            lastError = ex.Message;
             return false;
         }
+    }
+
+    public void SetRing(int bodyCount, float radius)
+    {
+        if (!ready)
+            throw new InvalidOperationException(lastError.Length > 0 ? lastError : "CUDA is not available.");
+
+        if (bodyCount < 2)
+            bodyCount = 2;
+
+        var positions = new SpreadBuilder<Vector3>(bodyCount);
+        var velocities = new SpreadBuilder<Vector3>(bodyCount);
+        var masses = new SpreadBuilder<float>(bodyCount);
+
+        for (var i = 0; i < bodyCount; i++)
+        {
+            var angle = (float)(2.0 * Math.PI * i / bodyCount);
+            var x = radius * MathF.Cos(angle);
+            var y = radius * MathF.Sin(angle);
+            var tangent = new Vector3(-MathF.Sin(angle), MathF.Cos(angle), 0f);
+            positions.Add(new Vector3(x, y, 0f));
+            velocities.Add(tangent * 0.05f);
+            masses.Add(1f);
+        }
+
+        SetBodies(positions.ToSpread(), velocities.ToSpread(), masses.ToSpread());
     }
 
     public void SetBodies(Spread<Vector3> positions, Spread<Vector3> velocities, Spread<float> masses)
     {
         if (!ready)
             throw new InvalidOperationException("CUDA is not available. Build PTX via scripts/build_nbody_ptx.ps1");
+
+        EnsureContext();
 
         var count = Math.Min(positions.Count, Math.Min(velocities.Count, masses.Count));
         if (count <= 0)
@@ -85,6 +134,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
     {
         if (!ready || bodyCount == 0)
             return;
+
+        EnsureContext();
 
         var dt = deltaTime * timeScale;
         if (dt <= 0f || gravity <= 0f)
@@ -116,6 +167,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
         if (!ready || bodyCount == 0 || impulseStrength == 0f)
             return;
 
+        EnsureContext();
+
         var impulseHost = new float4[bodyCount];
         var count = Math.Min(impulses.Count, bodyCount);
         for (var i = 0; i < count; i++)
@@ -139,6 +192,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
     {
         if (!ready || bodyCount == 0)
             return Spread.Create<Vector3>();
+
+        EnsureContext();
 
         fixed (float4* dst = hostPos)
         {
@@ -215,6 +270,12 @@ sealed unsafe class CudaNBodySolver : IDisposable
         }
     }
 
+    void EnsureContext()
+    {
+        if (context != 0)
+            CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
+    }
+
     static byte[]? LoadEmbeddedPtx()
     {
         var asm = typeof(CudaNBodySolver).Assembly;
@@ -246,7 +307,12 @@ sealed unsafe class CudaNBodySolver : IDisposable
         if (module != 0)
             CudaDriver.cuModuleUnload(module);
         if (context != 0)
-            CudaDriver.cuCtxDestroy_v2(context);
+        {
+            if (ownsContext)
+                CudaDriver.cuCtxDestroy_v2(context);
+            else
+                CudaDriver.cuDevicePrimaryCtxRelease(deviceIndex);
+        }
         module = context = 0;
         ready = false;
     }
@@ -271,6 +337,15 @@ static class CudaDriver
 
     [DllImport("nvcuda.dll")]
     public static extern int cuCtxCreate_v2(out nint ctx, uint flags, int dev);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuCtxSetCurrent(nint ctx);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuDevicePrimaryCtxRetain(out nint pctx, int dev);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuDevicePrimaryCtxRelease(int dev);
 
     [DllImport("nvcuda.dll")]
     public static extern int cuCtxDestroy_v2(nint ctx);
@@ -312,6 +387,13 @@ static class CudaDriver
     public static void Check(int result)
     {
         if (result != CUDA_SUCCESS)
-            throw new InvalidOperationException($"CUDA driver error {result}");
+        {
+            cuGetErrorString(result, out var ptr);
+            var msg = Marshal.PtrToStringAnsi(ptr);
+            throw new InvalidOperationException(string.IsNullOrEmpty(msg) ? $"CUDA driver error {result}" : msg);
+        }
     }
+
+    [DllImport("nvcuda.dll")]
+    static extern int cuGetErrorString(int error, out nint pStr);
 }
