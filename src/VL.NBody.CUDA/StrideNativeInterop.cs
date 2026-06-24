@@ -7,7 +7,7 @@ static class StrideNativeInterop
 {
     public static nint GetD3D11DevicePointer(GraphicsDevice device)
     {
-        var native = GetNativeObject(device)
+        var native = GetNativeObject(device, isDevice: true)
             ?? throw new NotSupportedException("Could not resolve native D3D11 device from Stride GraphicsDevice.");
 
         return ExtractNativePointer(native);
@@ -15,34 +15,39 @@ static class StrideNativeInterop
 
     public static nint GetD3D11ResourcePointer(GraphicsResource resource)
     {
-        var native = GetNativeObject(resource)
+        var native = GetNativeObject(resource, isDevice: false)
             ?? throw new NotSupportedException($"Could not resolve native D3D11 resource from {resource.GetType().Name}.");
 
         return ExtractNativePointer(native);
     }
 
-    static object? GetNativeObject(object resource)
+    static object? GetNativeObject(object resource, bool isDevice)
     {
-        var marshalType = Type.GetType("Stride.Graphics.GraphicsMarshal, Stride.Graphics");
-        if (marshalType != null)
+        foreach (var marshalTypeName in new[]
+                 {
+                     "Stride.Graphics.SharpDXInterop, Stride.Graphics",
+                     "Stride.Graphics.GraphicsMarshal, Stride.Graphics"
+                 })
         {
-            var getDevice = marshalType.GetMethod(
-                "GetNativeDevice",
-                BindingFlags.Public | BindingFlags.Static,
-                binder: null,
-                types: [typeof(GraphicsDevice)],
-                modifiers: null);
-            if (getDevice != null && resource is GraphicsDevice graphicsDevice)
-                return getDevice.Invoke(null, [graphicsDevice]);
+            var marshalType = Type.GetType(marshalTypeName);
+            if (marshalType == null)
+                continue;
 
-            var getResource = marshalType.GetMethod(
-                "GetNativeResource",
+            var methodName = isDevice ? "GetNativeDevice" : "GetNativeResource";
+            var paramType = isDevice ? typeof(GraphicsDevice) : typeof(GraphicsResource);
+            var method = marshalType.GetMethod(
+                methodName,
                 BindingFlags.Public | BindingFlags.Static,
                 binder: null,
-                types: [typeof(GraphicsResource)],
+                types: [paramType],
                 modifiers: null);
-            if (getResource != null && resource is GraphicsResource graphicsResource)
-                return getResource.Invoke(null, [graphicsResource]);
+            if (method == null)
+                continue;
+
+            if (isDevice && resource is GraphicsDevice graphicsDevice)
+                return method.Invoke(null, [graphicsDevice]);
+            if (!isDevice && resource is GraphicsResource graphicsResource)
+                return method.Invoke(null, [graphicsResource]);
         }
 
         for (var type = resource.GetType(); type != null; type = type.BaseType)
@@ -80,20 +85,38 @@ static class StrideNativeInterop
         if (native is nint ptr)
             return ptr;
 
-        var type = native.GetType();
+        if (native is IntPtr intPtr)
+            return intPtr;
 
-        var handleProp = type.GetProperty("Handle", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        if (handleProp != null)
-            return (nint)handleProp.GetValue(native)!;
+        for (var type = native.GetType(); type != null; type = type.BaseType)
+        {
+            foreach (var name in new[] { "NativePointer", "Handle", "Pointer" })
+            {
+                var prop = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (prop == null)
+                    continue;
 
-        var pointerProp = type.GetProperty("NativePointer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        if (pointerProp != null)
-            return (nint)pointerProp.GetValue(native)!;
+                var value = prop.GetValue(native);
+                if (value is nint n && n != 0)
+                    return n;
+                if (value is IntPtr ip && ip != IntPtr.Zero)
+                    return ip;
+            }
 
-        var handleField = type.GetField("handle", BindingFlags.Instance | BindingFlags.NonPublic);
-        if (handleField != null)
-            return (nint)handleField.GetValue(native)!;
+            foreach (var name in new[] { "native", "handle", "ptr" })
+            {
+                var field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (field == null)
+                    continue;
 
-        throw new NotSupportedException($"Unsupported native type: {type.FullName}");
+                var value = field.GetValue(native);
+                if (value is nint n && n != 0)
+                    return n;
+                if (value is IntPtr ip && ip != IntPtr.Zero)
+                    return ip;
+            }
+        }
+
+        throw new NotSupportedException($"Unsupported native type: {native.GetType().FullName}");
     }
 }

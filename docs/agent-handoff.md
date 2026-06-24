@@ -153,6 +153,24 @@ If still broken, capture: `Init Error`, `Device Info`, `Body Count`, and whether
 
 ---
 
+## Update 2026-06-24 — `invalid resource handle` + zero positions
+
+**Symptom:** `Is Gpu Ready` true, spread visible but all positions `(0,0,0)`, `Init Error`: `invalid resource handle`.
+
+**Cause (likely):**
+1. Physics upload/readback went through mapped D3D11 interop buffer — fragile; map/unmap can fail with wrong native pointer.
+2. `StrideNativeInterop.ExtractNativePointer` did not walk base types — missed SharpDX `CppObject.NativePointer` (Stride 4.2 uses `SharpDXInterop`, not `GraphicsMarshal`).
+3. `SetBodies` allocated GPU buffers before filling `hostPos` — on interop failure, debug fallback readback returned zeros.
+
+**Fix:**
+- Physics positions live in dedicated `cudaMalloc` buffer (`posDevice`).
+- Kernels + `DownloadPositions` use `posDevice` only.
+- After upload/step, `SyncRenderBuffer()` copies `posDevice` → mapped D3D11 Stride buffer for Fuse.
+- `SharpDXInterop.GetNativeResource` preferred for native D3D11 pointer.
+- Host arrays filled before `Allocate()`.
+
+---
+
 ## File map
 
 | File | Role |

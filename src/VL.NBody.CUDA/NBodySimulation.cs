@@ -84,7 +84,7 @@ public sealed class NBodySimulation : IDisposable
             if (debugReadback)
                 positions = solver.DownloadPositions();
             bodyCount = solver.BodyCount;
-            initError = "";
+            initError = solver.LastError;
         }
         catch (Exception ex)
         {

@@ -35,12 +35,34 @@ sealed unsafe class CudaInteropBuffer : IDisposable
 
         // StructuredBuffer flag is required — without it Stride leaves StructureByteStride at 0
         // and internal view setup can throw DivideByZeroException.
-        strideBuffer = Stride.Graphics.Buffer.New<Vector4>(graphicsDevice, count,
-            BufferFlags.StructuredBuffer | BufferFlags.ShaderResource | BufferFlags.UnorderedAccess,
+        var initial = new Vector4[count];
+        strideBuffer = Stride.Graphics.Buffer.New(graphicsDevice, initial,
+            BufferFlags.StructuredBuffer | BufferFlags.ShaderResource,
             GraphicsResourceUsage.Default);
 
         var nativePtr = StrideNativeInterop.GetD3D11ResourcePointer(strideBuffer);
         CudaDriver.Check(CudaDriver.cuGraphicsD3D11RegisterResource(out cudaResource, nativePtr, 0));
+    }
+
+    /// <summary>GPU-only copy from a CUDA device pointer into the registered D3D11 buffer.</summary>
+    public void CopyFromDevice(nint srcDevice, int count, Action ensureCudaContext)
+    {
+        if (!IsReady || count <= 0 || srcDevice == 0)
+            return;
+
+        ensureCudaContext();
+
+        var dst = MapDevicePointer();
+        try
+        {
+            CudaDriver.Check(CudaDriver.cuMemcpyDtoD_v2(
+                dst, srcDevice, (ulong)(count * Float4Bytes)));
+            CudaDriver.Check(CudaDriver.cuCtxSynchronize());
+        }
+        finally
+        {
+            Unmap();
+        }
     }
 
     public nint MapDevicePointer()

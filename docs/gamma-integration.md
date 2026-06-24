@@ -73,8 +73,14 @@ That is separate from your Fuse logic — it tells the sim which GPU Stride is u
 3. In the compute stage, read positions with `DispatchThreadId` + `GetItem` / `Mod` and `Set` the `Position` attribute.
 4. Add `Color` / `Size` attributes (constants or separate buffers).
 5. Render with `Sprite` → `BufferToRenderEntity` → `RootScene` / `SceneWindow`.
-6. Element type for the simulation buffer: **Vector4** (mass in `.W`, ignored by renderer).
+6. Element type for the simulation buffer: **Vector4** (mass in `.W`). Set Fuse `BufferIn` type to **Vector4**, not Vector3 — stride must be 16 bytes.
 7. Keep **`Debug Readback` false** for production — do not render from the `Positions` spread.
+
+### GPU path (no CPU roundtrip)
+
+Physics runs on a dedicated CUDA buffer. After each step, positions are copied **GPU→GPU** into the registered D3D11 `Positions Buffer` via `cuMemcpyDtoD` (map → copy → sync → unmap). Fuse reads that same Stride buffer.
+
+If Fuse `ReadBackBuffer` shows zeros but `Debug Readback` spread is correct, check `Init Error` for interop failures (`invalid resource handle`) and confirm Fuse `BufferIn` type is **Vector4**.
 
 Help: F1 → search `BufferIn`, `BufferToRenderEntity`, or *HowTo Use Static Buffer Inputs*.
 
