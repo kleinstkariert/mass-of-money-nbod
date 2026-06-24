@@ -14,7 +14,7 @@ public sealed class NBodySimulation : IDisposable
 
     /// <summary>
     /// Main simulation node. Wire <paramref name="graphicsDevice"/> from Stride and connect
-    /// <see cref="positionsBuffer"/> to Fuse <c>BufferIn</c> for zero-copy rendering.
+    /// <see cref="positionsBuffer"/> to Fuse <c>BufferIn</c> for rendering.
     /// Check <see cref="initError"/> via an IOBox on that output pin.
     /// </summary>
     public void Update(
@@ -35,10 +35,7 @@ public sealed class NBodySimulation : IDisposable
         Spread<Vector3> impulses,
         float impulseStrength,
         bool debugReadback = false,
-        float softening = 2f,
-        int ringBodyCount = 512,
-        float ringRadius = 10f,
-        bool forceRingSetup = false)
+        float softening = 2f)
     {
         positions = Spread.Create<Vector3>();
         positionsBuffer = null;
@@ -65,12 +62,8 @@ public sealed class NBodySimulation : IDisposable
 
         try
         {
-            var ringCount = ringBodyCount < 2 ? 512 : ringBodyCount;
-
             if (loadBodies && bodyPositions.Count > 0)
                 solver.SetBodies(bodyPositions, bodyVelocities, bodyMasses);
-            else if (forceRingSetup || bodyCount == 0)
-                solver.SetRing(ringCount, ringRadius, gravity);
 
             bodyCount = solver.BodyCount;
             if (bodyCount == 0)

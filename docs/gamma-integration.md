@@ -36,7 +36,7 @@ There is no separate `VL.Fuse_HDE_Plugin` dependency entry in Gamma 7.2 — Fuse
 | `Is Gpu Ready` | bool | needs PTX + CUDA driver |
 | `Device Info` | string | CUDA GPU name when init succeeded |
 | `Load Bodies` | bang + pos/vel/mass spreads | from patch |
-| `Force Ring Setup` | bang | ring test layout |
+| `Force Ring Setup` | bang | removed — load bodies via `Load Bodies` |
 
 ## Retest after rebuild
 
@@ -76,13 +76,11 @@ That is separate from your Fuse logic — it tells the sim which GPU Stride is u
 6. Fuse `BufferIn` type: **Vector3** → `GetItem` → `Set` **Position** (standard Fuse sprite path).
 7. Keep **`Debug Readback` false** for production — do not render from the `Positions` spread.
 
-### GPU path (no CPU roundtrip)
+### GPU path
 
-Physics uses internal `float4` (mass in `.w`). After each step a CUDA kernel packs **xyz** into the registered D3D11 `Positions Buffer` (Vector3). Fuse reads that buffer directly.
+Physics stays on GPU (`float4` with mass in `.w`). Each frame a CUDA kernel packs xyz into a staging buffer, then positions are uploaded to the Stride **Vector3** `Positions Buffer` for Fuse.
 
-Do not use `ReadBackVec4` on `Positions Buffer` — it is Vector3. Use Fuse `ReadBackVec3` for debug only.
-
-If `Init Error` says `resource already mapped`, rebuild the DLL — interop map/unmap must complete before Fuse touches the buffer.
+Do not use `ReadBackVec4` — use **`ReadBackVec3`**. Stride 12-byte stride is correct for Vector3.
 
 Help: F1 → search `BufferIn`, `BufferToRenderEntity`, or *HowTo Use Static Buffer Inputs*.
 

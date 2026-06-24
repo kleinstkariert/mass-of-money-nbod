@@ -9,6 +9,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
 {
     const int BlockSize = 256;
     const int Float4Bytes = 16;
+    const int Float3Bytes = 12;
 
     nint context;
     nint module;
@@ -20,12 +21,14 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint velDevice;
     nint accDevice;
     nint impulseDevice;
-    CudaInteropBuffer? posInterop;
+    nint renderPackDevice;
+    StrideRenderBuffer? renderBuffer;
     GraphicsDevice? renderDevice;
     int bodyCount;
     int deviceIndex;
     float4[] hostPos = [];
     float4[] hostVel = [];
+    Vector3[] hostRender = [];
     bool ready;
     bool kernelsLoaded;
     bool ownsContext;
@@ -36,7 +39,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public string LastError => lastError;
     public string DeviceName => deviceName;
     public int BodyCount => bodyCount;
-    public Stride.Graphics.Buffer? PositionsBuffer => posInterop?.StrideBuffer;
+    public Stride.Graphics.Buffer? PositionsBuffer => renderBuffer?.StrideBuffer;
 
     public void BindRenderDevice(GraphicsDevice device)
     {
@@ -45,7 +48,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         renderDevice = device;
     }
 
-    /// <summary>Lazy init — call once Stride GraphicsDevice is available.</summary>
+    /// <summary>Lazy init ? call once Stride GraphicsDevice is available.</summary>
     public void EnsureInitialized()
     {
         if (ready)
@@ -158,36 +161,6 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     string FormatCudaError(string message)
         => string.IsNullOrEmpty(deviceName) ? message : $"{message} (CUDA device {deviceIndex}: {deviceName})";
-
-    public void SetRing(int bodyCount, float radius, float gravity)
-    {
-        if (!ready)
-            throw new InvalidOperationException(lastError.Length > 0 ? lastError : "CUDA is not available.");
-
-        if (bodyCount < 2)
-            bodyCount = 2;
-
-        var positions = new SpreadBuilder<Vector3>(bodyCount);
-        var velocities = new SpreadBuilder<Vector3>(bodyCount);
-        var masses = new SpreadBuilder<float>(bodyCount);
-
-        // Rough circular-orbit speed for a uniform ring (not a stable equilibrium, but sane for GPU smoke test).
-        var totalMass = bodyCount;
-        var orbitSpeed = MathF.Sqrt(MathF.Max(gravity, 1e-6f) * totalMass / MathF.Max(radius, 1e-6f)) * 0.95f;
-
-        for (var i = 0; i < bodyCount; i++)
-        {
-            var angle = (float)(2.0 * Math.PI * i / bodyCount);
-            var x = radius * MathF.Cos(angle);
-            var y = radius * MathF.Sin(angle);
-            var tangent = new Vector3(-MathF.Sin(angle), MathF.Cos(angle), 0f);
-            positions.Add(new Vector3(x, y, 0f));
-            velocities.Add(tangent * orbitSpeed);
-            masses.Add(1f);
-        }
-
-        SetBodies(positions.ToSpread(), velocities.ToSpread(), masses.ToSpread());
-    }
 
     public void SetBodies(Spread<Vector3> positions, Spread<Vector3> velocities, Spread<float> masses)
     {
@@ -334,15 +307,14 @@ sealed unsafe class CudaNBodySolver : IDisposable
         if (renderDevice == null)
             return;
 
-        try
-        {
-            posInterop ??= new CudaInteropBuffer();
-            posInterop.Ensure(renderDevice, bodyCount, EnsureContext);
-        }
-        catch (Exception ex)
-        {
-            lastError = ex.Message;
-        }
+        renderBuffer ??= new StrideRenderBuffer();
+        renderBuffer.Ensure(renderDevice, bodyCount);
+
+        if (renderPackDevice == 0)
+            CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out renderPackDevice, (ulong)(bodyCount * Float3Bytes)));
+
+        if (hostRender.Length < bodyCount)
+            hostRender = new Vector3[bodyCount];
     }
 
     void UploadAll()
@@ -359,7 +331,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
     /// <summary>Pack physics positions into the Fuse render buffer (call once per frame).</summary>
     public void SyncRenderBuffer()
     {
-        if (posDevice == 0 || bodyCount == 0 || posInterop?.IsReady != true || packKernel == 0)
+        if (posDevice == 0 || bodyCount == 0 || renderBuffer?.IsReady != true
+            || renderPackDevice == 0 || packKernel == 0 || renderDevice == null)
             return;
 
         try
@@ -368,14 +341,19 @@ sealed unsafe class CudaNBodySolver : IDisposable
             var blocks = (uint)((bodyCount + BlockSize - 1) / BlockSize);
             var threads = (uint)BlockSize;
 
-            posInterop.WithMappedPointer(mappedDst =>
-            {
-                int n = bodyCount;
-                nint src = posDevice;
-                nint dst = mappedDst;
-                Launch(packKernel, blocks, threads, 0, src, dst, n);
-            }, EnsureContext);
+            int n = bodyCount;
+            nint src = posDevice;
+            nint dst = renderPackDevice;
+            Launch(packKernel, blocks, threads, 0, src, dst, n);
+            CudaDriver.Check(CudaDriver.cuCtxSynchronize());
 
+            fixed (Vector3* host = hostRender)
+            {
+                CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                    (nint)host, renderPackDevice, (ulong)(bodyCount * Float3Bytes)));
+            }
+
+            renderBuffer.Upload(renderDevice, hostRender, bodyCount);
             lastError = "";
         }
         catch (Exception ex)
@@ -450,14 +428,15 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     void FreeDeviceMemory()
     {
-        posInterop?.Dispose();
-        posInterop = null;
+        renderBuffer?.Dispose();
+        renderBuffer = null;
 
+        if (renderPackDevice != 0) CudaDriver.cuMemFree_v2(renderPackDevice);
         if (posDevice != 0) CudaDriver.cuMemFree_v2(posDevice);
         if (velDevice != 0) CudaDriver.cuMemFree_v2(velDevice);
         if (accDevice != 0) CudaDriver.cuMemFree_v2(accDevice);
         if (impulseDevice != 0) CudaDriver.cuMemFree_v2(impulseDevice);
-        posDevice = velDevice = accDevice = impulseDevice = 0;
+        posDevice = velDevice = accDevice = impulseDevice = renderPackDevice = 0;
         bodyCount = 0;
     }
 
