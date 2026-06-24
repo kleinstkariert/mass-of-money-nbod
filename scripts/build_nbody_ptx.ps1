@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 $nvcc = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3\bin\nvcc.exe"
 $src = Join-Path $PSScriptRoot "..\src\VL.NBody.CUDA\kernels"
+$cubin = Join-Path $src "nbody_kernels.cubin"
 $ptx = Join-Path $src "nbody_kernels.ptx"
 
 if (-not (Test-Path $nvcc)) { throw "nvcc not found at $nvcc" }
@@ -10,8 +11,14 @@ if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found" }
 
 Push-Location $src
 try {
-    cmd /c "`"$vcvars`" && `"$nvcc`" --ptx nbody_kernels.cu -o nbody_kernels.ptx -arch=sm_89"
-    if ($LASTEXITCODE -ne 0) { throw "nvcc failed" }
+    # CUBIN: native sm_89 machine code — no driver JIT (preferred for Gamma)
+    cmd /c "`"$vcvars`" && `"$nvcc`" --cubin nbody_kernels.cu -o nbody_kernels.cubin -arch=sm_89"
+    if ($LASTEXITCODE -ne 0) { throw "nvcc cubin failed" }
+    Write-Host "Built: $cubin"
+
+    # PTX fallback: virtual arch for driver JIT if cubin missing at runtime
+    cmd /c "`"$vcvars`" && `"$nvcc`" --ptx nbody_kernels.cu -o nbody_kernels.ptx -arch=compute_89"
+    if ($LASTEXITCODE -ne 0) { throw "nvcc ptx failed" }
     Write-Host "Built: $ptx"
 }
 finally {

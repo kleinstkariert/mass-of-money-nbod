@@ -26,19 +26,35 @@ sealed unsafe class CudaNBodySolver : IDisposable
     float4[] hostPos = [];
     float4[] hostVel = [];
     bool ready;
+    bool kernelsLoaded;
     bool ownsContext;
     string lastError = "";
+    string deviceName = "";
 
     public bool IsReady => ready;
     public string LastError => lastError;
+    public string DeviceName => deviceName;
     public int BodyCount => bodyCount;
     public Stride.Graphics.Buffer? PositionsBuffer => posInterop?.StrideBuffer;
 
-    public void BindRenderDevice(GraphicsDevice device) => renderDevice = device;
+    public void BindRenderDevice(GraphicsDevice device)
+    {
+        if (device == null)
+            return;
+        renderDevice = device;
+    }
+
+    /// <summary>Lazy init — call once Stride GraphicsDevice is available.</summary>
+    public void EnsureInitialized()
+    {
+        if (ready)
+            return;
+
+        ready = TryInitialize();
+    }
 
     public CudaNBodySolver()
     {
-        ready = TryInitialize();
     }
 
     bool TryInitialize()
@@ -46,7 +62,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         try
         {
             CudaDriver.Check(CudaDriver.cuInit(0));
-            CudaDriver.Check(CudaDriver.cuDeviceGet(out deviceIndex, 0));
+            deviceIndex = SelectCudaDevice(out deviceName);
 
             // Share Gamma/Stride's primary CUDA context instead of creating a competing one.
             var primary = CudaDriver.cuDevicePrimaryCtxRetain(out context, deviceIndex);
@@ -61,30 +77,85 @@ sealed unsafe class CudaNBodySolver : IDisposable
             }
 
             CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
-
-            var ptx = LoadEmbeddedPtx();
-            if (ptx == null)
-            {
-                lastError = "Embedded PTX not found. Run scripts\\build_nbody_ptx.ps1";
-                return false;
-            }
-
-            fixed (byte* ptxPtr = ptx)
-            {
-                CudaDriver.Check(CudaDriver.cuModuleLoadData(out module, (nint)ptxPtr));
-            }
-
-            CudaDriver.Check(CudaDriver.cuModuleGetFunction(out forceKernel, module, "calculate_forces"));
-            CudaDriver.Check(CudaDriver.cuModuleGetFunction(out updateKernel, module, "update"));
-            CudaDriver.Check(CudaDriver.cuModuleGetFunction(out impulseKernel, module, "apply_impulses"));
             return true;
         }
         catch (Exception ex)
         {
-            lastError = ex.Message;
+            var countHint = DescribeDeviceCount();
+            lastError = string.IsNullOrEmpty(countHint)
+                ? FormatCudaError(ex.Message)
+                : $"{FormatCudaError(ex.Message)} [{countHint}]";
             return false;
         }
     }
+
+    static string DescribeDeviceCount()
+    {
+        var rc = CudaDriver.cuDeviceGetCount(out var count);
+        return rc == CudaDriver.CUDA_SUCCESS ? $"CUDA device count: {count}" : $"cuDeviceGetCount failed: {rc}";
+    }
+
+    void EnsureKernelsLoaded()
+    {
+        if (kernelsLoaded)
+            return;
+
+        EnsureContext();
+
+        var (image, kind) = LoadEmbeddedKernelImage()
+            ?? throw new InvalidOperationException("Embedded kernel image not found. Run scripts\\build_nbody_ptx.ps1");
+
+        fixed (byte* imagePtr = image)
+        {
+            CudaDriver.Check(CudaDriver.cuModuleLoadData(out module, (nint)imagePtr));
+        }
+
+        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out forceKernel, module, "calculate_forces"));
+        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out updateKernel, module, "update"));
+        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out impulseKernel, module, "apply_impulses"));
+        kernelsLoaded = true;
+        lastError = "";
+    }
+
+    static int SelectCudaDevice(out string name)
+    {
+        CudaDriver.Check(CudaDriver.cuDeviceGetCount(out var count));
+        if (count <= 0)
+            throw new InvalidOperationException("No CUDA devices found.");
+
+        var bestDevice = -1;
+        name = "";
+
+        for (var i = 0; i < count; i++)
+        {
+            if (CudaDriver.cuDeviceGet(out _, i) != CudaDriver.CUDA_SUCCESS)
+                continue;
+
+            var devName = CudaDriver.TryGetDeviceName(i) ?? $"device {i}";
+            if (bestDevice < 0)
+            {
+                bestDevice = i;
+                name = devName;
+            }
+
+            if (devName.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)
+                || devName.Contains("GeForce", StringComparison.OrdinalIgnoreCase)
+                || devName.Contains("RTX", StringComparison.OrdinalIgnoreCase))
+            {
+                bestDevice = i;
+                name = devName;
+                break;
+            }
+        }
+
+        if (bestDevice < 0)
+            throw new InvalidOperationException($"No accessible CUDA device (count={count}).");
+
+        return bestDevice;
+    }
+
+    string FormatCudaError(string message)
+        => string.IsNullOrEmpty(deviceName) ? message : $"{message} (CUDA device {deviceIndex}: {deviceName})";
 
     public void SetRing(int bodyCount, float radius, float gravity)
     {
@@ -122,6 +193,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
             throw new InvalidOperationException("CUDA is not available. Build PTX via scripts/build_nbody_ptx.ps1");
 
         EnsureContext();
+        EnsureKernelsLoaded();
 
         var count = Math.Min(positions.Count, Math.Min(velocities.Count, masses.Count));
         if (count <= 0)
@@ -146,6 +218,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
             return;
 
         EnsureContext();
+        EnsureKernelsLoaded();
+        EnsurePositionStorage();
 
         var dt = deltaTime * timeScale;
         if (dt <= 0f || gravity <= 0f)
@@ -226,6 +300,16 @@ sealed unsafe class CudaNBodySolver : IDisposable
             UnmapPositions();
         }
 
+        return HostPositionsToSpread();
+    }
+
+    public Spread<Vector3> DownloadPositionsFromHost() => HostPositionsToSpread();
+
+    Spread<Vector3> HostPositionsToSpread()
+    {
+        if (bodyCount <= 0 || hostPos.Length < bodyCount)
+            return Spread.Create<Vector3>();
+
         var builder = new SpreadBuilder<Vector3>(bodyCount);
         for (var i = 0; i < bodyCount; i++)
             builder.Add(new Vector3(hostPos[i].x, hostPos[i].y, hostPos[i].z));
@@ -234,29 +318,63 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     void Allocate(int count)
     {
-        var wantInterop = renderDevice != null;
-        var hasInterop = posInterop != null;
-        if (bodyCount == count && velDevice != 0 && hasInterop == wantInterop && (!wantInterop ? posDevice != 0 : hasInterop))
+        if (bodyCount == count && velDevice != 0 && HasPositionStorage())
             return;
 
-        FreeDevice();
+        FreeDeviceMemory();
         bodyCount = count;
         hostPos = new float4[count];
         hostVel = new float4[count];
 
-        if (renderDevice != null)
-        {
-            posInterop ??= new CudaInteropBuffer();
-            posInterop.Ensure(renderDevice, count);
-        }
-        else
-        {
-            CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out posDevice, (ulong)(count * Float4Bytes)));
-        }
+        EnsurePositionStorage();
 
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out velDevice, (ulong)(count * Float4Bytes)));
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out accDevice, (ulong)(count * Float4Bytes)));
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out impulseDevice, (ulong)(count * Float4Bytes)));
+    }
+
+    bool HasPositionStorage()
+    {
+        if (renderDevice != null)
+            return posInterop?.IsReady == true && posInterop.Matches(renderDevice, bodyCount);
+        return posDevice != 0;
+    }
+
+    void EnsurePositionStorage()
+    {
+        if (bodyCount <= 0)
+            return;
+
+        EnsureContext();
+
+        if (renderDevice != null)
+        {
+            var previousCudaPos = posDevice;
+            posInterop ??= new CudaInteropBuffer();
+            posInterop.Ensure(renderDevice, bodyCount, EnsureContext);
+
+            if (previousCudaPos != 0)
+            {
+                var dst = posInterop.MapDevicePointer();
+                try
+                {
+                    CudaDriver.Check(CudaDriver.cuMemcpyDtoD_v2(
+                        dst, previousCudaPos, (ulong)(bodyCount * Float4Bytes)));
+                }
+                finally
+                {
+                    posInterop.Unmap();
+                }
+
+                CudaDriver.cuMemFree_v2(previousCudaPos);
+                posDevice = 0;
+            }
+
+            return;
+        }
+
+        if (posDevice == 0)
+            CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out posDevice, (ulong)(bodyCount * Float4Bytes)));
     }
 
     void UploadAll()
@@ -279,9 +397,11 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     nint MapPositions()
     {
-        if (posInterop != null)
+        if (posInterop?.IsReady == true)
             return posInterop.MapDevicePointer();
-        return posDevice;
+        if (posDevice != 0)
+            return posDevice;
+        throw new InvalidOperationException("Position buffer is not allocated.");
     }
 
     void UnmapPositions()
@@ -333,22 +453,27 @@ sealed unsafe class CudaNBodySolver : IDisposable
             CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
     }
 
-    static byte[]? LoadEmbeddedPtx()
+    static (byte[] image, string kind)? LoadEmbeddedKernelImage()
     {
         var asm = typeof(CudaNBodySolver).Assembly;
-        var name = asm.GetManifestResourceNames()
-            .FirstOrDefault(n => n.EndsWith("nbody_kernels.ptx", StringComparison.OrdinalIgnoreCase));
-        if (name == null)
-            return null;
-        using var stream = asm.GetManifestResourceStream(name);
-        if (stream == null)
-            return null;
-        using var ms = new MemoryStream();
-        stream.CopyTo(ms);
-        return ms.ToArray();
+        foreach (var suffix in new[] { "nbody_kernels.cubin", "nbody_kernels.ptx" })
+        {
+            var name = asm.GetManifestResourceNames()
+                .FirstOrDefault(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+            if (name == null)
+                continue;
+            using var stream = asm.GetManifestResourceStream(name);
+            if (stream == null)
+                continue;
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            return (ms.ToArray(), suffix.EndsWith(".cubin") ? "cubin" : "ptx");
+        }
+
+        return null;
     }
 
-    void FreeDevice()
+    void FreeDeviceMemory()
     {
         posInterop?.Dispose();
         posInterop = null;
@@ -360,6 +485,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
         posDevice = velDevice = accDevice = impulseDevice = 0;
         bodyCount = 0;
     }
+
+    void FreeDevice() => FreeDeviceMemory();
 
     public void Dispose()
     {
@@ -394,6 +521,23 @@ static unsafe class CudaDriver
 
     [DllImport("nvcuda.dll")]
     public static extern int cuDeviceGet(out int device, int ordinal);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuDeviceGetCount(out int count);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuDeviceGetName(byte[] name, int len, int dev);
+
+    public static string? TryGetDeviceName(int device)
+    {
+        var buffer = new byte[256];
+        if (cuDeviceGetName(buffer, buffer.Length, device) != CUDA_SUCCESS)
+            return null;
+        var end = Array.IndexOf(buffer, (byte)0);
+        if (end < 0)
+            end = buffer.Length;
+        return System.Text.Encoding.ASCII.GetString(buffer, 0, end);
+    }
 
     [DllImport("nvcuda.dll")]
     public static extern int cuCtxCreate_v2(out nint ctx, uint flags, int dev);
@@ -443,6 +587,9 @@ static unsafe class CudaDriver
         nint stream,
         nint kernelParams,
         nint extra);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuMemcpyDtoD_v2(nint dst, nint src, ulong bytesize);
 
     [DllImport("nvcuda.dll")]
     public static extern int cuGraphicsD3D11RegisterResource(out nint pCudaResource, nint pD3DResource, uint flags);

@@ -10,10 +10,12 @@ namespace VL.NBody.CUDA;
 public sealed class NBodySimulation : IDisposable
 {
     readonly CudaNBodySolver solver = new();
+    string runtimeError = "";
 
     /// <summary>
     /// Main simulation node. Wire <paramref name="graphicsDevice"/> from Stride and connect
-    /// <see cref="positionsBuffer"/> to Fuse <c>BufferToRenderEntity</c> for zero-copy rendering.
+    /// <see cref="positionsBuffer"/> to Fuse <c>BufferIn</c> for zero-copy rendering.
+    /// Check <see cref="initError"/> via an IOBox on that output pin.
     /// </summary>
     public void Update(
         out bool isGpuReady,
@@ -21,6 +23,7 @@ public sealed class NBodySimulation : IDisposable
         out Spread<Vector3> positions,
         out Stride.Graphics.Buffer? positionsBuffer,
         out string initError,
+        out string deviceInfo,
         GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
@@ -37,35 +40,69 @@ public sealed class NBodySimulation : IDisposable
         float ringRadius = 10f,
         bool forceRingSetup = false)
     {
-        isGpuReady = solver.IsReady;
-        initError = solver.LastError;
-        bodyCount = solver.BodyCount;
         positions = Spread.Create<Vector3>();
         positionsBuffer = null;
+        bodyCount = solver.BodyCount;
+        deviceInfo = "";
+        runtimeError = "";
+
+        if (graphicsDevice == null)
+        {
+            isGpuReady = false;
+            initError = "Graphics Device not connected — wire Stride GraphicsDevice node first.";
+            return;
+        }
+
+        solver.BindRenderDevice(graphicsDevice);
+        solver.EnsureInitialized();
+
+        isGpuReady = solver.IsReady;
+        deviceInfo = solver.DeviceName;
+        initError = solver.LastError;
 
         if (!isGpuReady)
             return;
 
-        if (graphicsDevice != null)
-            solver.BindRenderDevice(graphicsDevice);
+        try
+        {
+            var ringCount = ringBodyCount < 2 ? 512 : ringBodyCount;
 
-        if (loadBodies && bodyPositions.Count > 0)
-            solver.SetBodies(bodyPositions, bodyVelocities, bodyMasses);
-        else if (forceRingSetup || bodyCount == 0)
-            solver.SetRing(ringBodyCount, ringRadius, gravity);
+            if (loadBodies && bodyPositions.Count > 0)
+                solver.SetBodies(bodyPositions, bodyVelocities, bodyMasses);
+            else if (forceRingSetup || bodyCount == 0)
+                solver.SetRing(ringCount, ringRadius, gravity);
 
-        bodyCount = solver.BodyCount;
-        if (bodyCount == 0)
-            return;
+            bodyCount = solver.BodyCount;
+            if (bodyCount == 0)
+                return;
 
-        if (impulseStrength != 0f && impulses.Count > 0)
-            solver.ApplyImpulses(impulses, impulseStrength);
+            if (impulseStrength != 0f && impulses.Count > 0)
+                solver.ApplyImpulses(impulses, impulseStrength);
 
-        solver.Step(deltaTime, gravity, timeScale, softening);
-        positionsBuffer = solver.PositionsBuffer;
-        if (debugReadback)
-            positions = solver.DownloadPositions();
-        bodyCount = solver.BodyCount;
+            solver.Step(deltaTime, gravity, timeScale, softening);
+            positionsBuffer = solver.PositionsBuffer;
+            if (debugReadback)
+                positions = solver.DownloadPositions();
+            bodyCount = solver.BodyCount;
+            initError = "";
+        }
+        catch (Exception ex)
+        {
+            runtimeError = ex.Message;
+            initError = CombineErrors(solver.LastError, runtimeError);
+            positionsBuffer ??= solver.PositionsBuffer;
+            if (debugReadback && positions.Count == 0)
+                positions = solver.DownloadPositionsFromHost();
+        }
+    }
+
+    static string CombineErrors(string init, string runtime)
+    {
+        if (string.IsNullOrEmpty(init))
+            return runtime;
+        if (string.IsNullOrEmpty(runtime))
+            return init;
+        return $"{init} | {runtime}";
     }
 
     public void Dispose() => solver.Dispose();
