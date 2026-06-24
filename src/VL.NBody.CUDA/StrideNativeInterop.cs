@@ -13,13 +13,12 @@ static class StrideNativeInterop
         return ExtractNativePointer(native);
     }
 
-    public static nint GetD3D11ResourcePointer(GraphicsResource resource)
-    {
-        var native = GetNativeObject(resource, isDevice: false)
-            ?? throw new NotSupportedException($"Could not resolve native D3D11 resource from {resource.GetType().Name}.");
+    public static object GetNativeResource(GraphicsResource resource)
+        => GetNativeObject(resource, isDevice: false)
+           ?? throw new NotSupportedException($"Could not resolve native D3D11 resource from {resource.GetType().Name}.");
 
-        return ExtractNativePointer(native);
-    }
+    public static nint GetD3D11ResourcePointer(GraphicsResource resource)
+        => ExtractNativePointer(GetNativeResource(resource));
 
     static object? GetNativeObject(object resource, bool isDevice)
     {

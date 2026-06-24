@@ -11,24 +11,15 @@ static class StrideBufferUpload
         var nativeContext = GetNativeDeviceContext(device)
             ?? throw new NotSupportedException("Could not resolve D3D11 device context from Stride GraphicsDevice.");
 
-        var nativeBuffer = StrideNativeInterop.GetD3D11ResourcePointer(buffer);
+        var nativeResource = GetNativeResource(buffer)
+            ?? throw new NotSupportedException("Could not resolve native D3D11 resource from Stride buffer.");
 
         var gch = GCHandle.Alloc(data, GCHandleType.Pinned);
         try
         {
             var contextType = nativeContext.GetType();
-            var bufferType = contextType.Assembly.GetType("SharpDX.Direct3D11.Buffer")
-                             ?? Type.GetType("SharpDX.Direct3D11.Buffer, SharpDX.Direct3D11");
-
-            if (bufferType == null)
-                throw new NotSupportedException("SharpDX.Direct3D11.Buffer type not found.");
-
-            object? d3dBuffer = nativeBuffer;
-            if (nativeBuffer.GetType() != bufferType)
-            {
-                var fromPtr = bufferType.GetMethod("FromPointer", BindingFlags.Public | BindingFlags.Static);
-                d3dBuffer = fromPtr?.Invoke(null, [nativeBuffer]);
-            }
+            var resourceType = nativeResource.GetType();
+            var dataPointer = CreateDataPointer(contextType.Assembly, gch.AddrOfPinnedObject(), bytes);
 
             foreach (var method in contextType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
             {
@@ -36,11 +27,18 @@ static class StrideBufferUpload
                     continue;
 
                 var p = method.GetParameters();
-                if (p.Length < 6 || p[0].ParameterType != bufferType)
+                if (p.Length < 3)
                     continue;
 
-                method.Invoke(nativeContext, [d3dBuffer, 0, null, gch.AddrOfPinnedObject(), bytes, 0]);
-                return;
+                try
+                {
+                    if (TryInvokeUpdateSubresource(method, nativeContext, nativeResource, resourceType, dataPointer, bytes))
+                        return;
+                }
+                catch (TargetInvocationException ex) when (ex.InnerException is not null)
+                {
+                    throw ex.InnerException;
+                }
             }
 
             throw new NotSupportedException("UpdateSubresource overload not found on D3D11 device context.");
@@ -51,41 +49,114 @@ static class StrideBufferUpload
         }
     }
 
+    static bool TryInvokeUpdateSubresource(
+        MethodInfo method,
+        object nativeContext,
+        object nativeResource,
+        Type resourceType,
+        object dataPointer,
+        int bytes)
+    {
+        var p = method.GetParameters();
+
+        // UpdateSubresource(Resource, int, DataPointer, int, int)
+        if (p.Length == 5
+            && p[0].ParameterType.IsAssignableFrom(resourceType)
+            && p[1].ParameterType == typeof(int)
+            && p[2].ParameterType == dataPointer.GetType()
+            && p[3].ParameterType == typeof(int)
+            && p[4].ParameterType == typeof(int))
+        {
+            method.Invoke(nativeContext, [nativeResource, 0, dataPointer, bytes, 0]);
+            return true;
+        }
+
+        // UpdateSubresource(DataPointer, Resource, int)
+        if (p.Length == 3
+            && p[0].ParameterType == dataPointer.GetType()
+            && p[1].ParameterType.IsAssignableFrom(resourceType)
+            && p[2].ParameterType == typeof(int))
+        {
+            method.Invoke(nativeContext, [dataPointer, nativeResource, 0]);
+            return true;
+        }
+
+        // UpdateSubresource(Resource, int, IntPtr, int, int) — older bindings
+        if (p.Length == 5
+            && p[0].ParameterType.IsAssignableFrom(resourceType)
+            && p[1].ParameterType == typeof(int)
+            && p[2].ParameterType == typeof(IntPtr)
+            && p[3].ParameterType == typeof(int)
+            && p[4].ParameterType == typeof(int))
+        {
+            var ptr = (IntPtr)dataPointer.GetType().GetProperty("Pointer")!.GetValue(dataPointer)!;
+            method.Invoke(nativeContext, [nativeResource, 0, ptr, bytes, 0]);
+            return true;
+        }
+
+        return false;
+    }
+
+    static object CreateDataPointer(Assembly sharpDxAssembly, IntPtr pointer, int size)
+    {
+        var dataPointerType = sharpDxAssembly.GetType("SharpDX.DataPointer")
+                              ?? Type.GetType("SharpDX.DataPointer, SharpDX")
+                              ?? throw new NotSupportedException("SharpDX.DataPointer type not found.");
+
+        return Activator.CreateInstance(dataPointerType, pointer, (long)size)!;
+    }
+
     static object? GetNativeDeviceContext(GraphicsDevice device)
     {
-        foreach (var marshalTypeName in new[]
-                 {
-                     "Stride.Graphics.SharpDXInterop, Stride.Graphics",
-                     "Stride.Graphics.GraphicsMarshal, Stride.Graphics"
-                 })
+        var interop = typeof(GraphicsDevice).Assembly.GetType("Stride.Graphics.SharpDXInterop");
+        if (interop != null)
         {
-            var marshalType = Type.GetType(marshalTypeName);
-            if (marshalType == null)
-                continue;
-
-            foreach (var methodName in new[] { "GetNativeDeviceContext", "GetNativeImmediateContext" })
+            var method = interop.GetMethod(
+                "GetNativeDeviceContext",
+                BindingFlags.Public | BindingFlags.Static,
+                binder: null,
+                types: [typeof(GraphicsDevice)],
+                modifiers: null);
+            if (method != null)
             {
-                var method = marshalType.GetMethod(
-                    methodName,
-                    BindingFlags.Public | BindingFlags.Static,
-                    binder: null,
-                    types: [typeof(GraphicsDevice)],
-                    modifiers: null);
-                if (method == null)
-                    continue;
-
                 var value = method.Invoke(null, [device]);
                 if (value != null)
                     return value;
             }
         }
 
-        return InvokeParameterless(device, "ImmediateContext");
+        var prop = device.GetType().GetProperty(
+            "NativeDeviceContext",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return prop?.GetValue(device);
     }
 
-    static object? InvokeParameterless(object target, string methodName)
+    static object? GetNativeResource(GraphicsResource resource)
     {
-        var method = target.GetType().GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
-        return method?.Invoke(target, null);
+        var interop = typeof(GraphicsDevice).Assembly.GetType("Stride.Graphics.SharpDXInterop");
+        if (interop != null)
+        {
+            var method = interop.GetMethod(
+                "GetNativeResource",
+                BindingFlags.Public | BindingFlags.Static,
+                binder: null,
+                types: [typeof(GraphicsResource)],
+                modifiers: null);
+            if (method != null)
+            {
+                var value = method.Invoke(null, [resource]);
+                if (value != null)
+                    return value;
+            }
+        }
+
+        try
+        {
+            return StrideNativeInterop.GetNativeResource(resource);
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

@@ -3,7 +3,7 @@ using Stride.Graphics;
 
 namespace VL.NBody.CUDA;
 
-/// <summary>Stride Vector3 buffer for Fuse — updated via command list or D3D11 UpdateSubresource.</summary>
+/// <summary>Stride Vector3 buffer for Fuse — updated via immediate CommandList.SetData.</summary>
 sealed class StrideRenderBuffer : IDisposable
 {
     const int Float3Bytes = 12;
@@ -41,53 +41,50 @@ sealed class StrideRenderBuffer : IDisposable
             return;
 
         device = graphicsDevice;
-        var bytes = count * Float3Bytes;
 
-        if (!TrySetDataViaCommandList(graphicsDevice, positions, bytes))
-            StrideBufferUpload.UpdateSubresource(graphicsDevice, strideBuffer, positions, count, bytes);
+        if (TryUploadViaCommandList(graphicsDevice, positions, count))
+            return;
+
+        StrideBufferUpload.UpdateSubresource(graphicsDevice, strideBuffer, positions, count, count * Float3Bytes);
     }
 
-    bool TrySetDataViaCommandList(GraphicsDevice graphicsDevice, Vector3[] positions, int bytes)
+    bool TryUploadViaCommandList(GraphicsDevice graphicsDevice, Vector3[] positions, int count)
     {
-        var commandList = InvokeParameterless(graphicsDevice, "ImmediateContext")
-                          ?? InvokeParameterless(graphicsDevice, "GetOrCreateImmediateContext");
+        var commandList = GetImmediateCommandList(graphicsDevice);
         if (commandList == null || strideBuffer == null)
             return false;
 
-        foreach (var method in strideBuffer.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance))
+        graphicsDevice.Begin();
+        try
         {
-            if (method.Name != "SetData" || !method.IsGenericMethodDefinition)
-                continue;
+            strideBuffer.SetData(commandList, new ReadOnlySpan<Vector3>(positions, 0, count), 0);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            graphicsDevice.End();
+        }
+    }
 
-            var parameters = method.GetParameters();
-            if (parameters.Length < 2 || parameters[0].ParameterType != commandList.GetType())
-                continue;
-
-            try
+    static CommandList? GetImmediateCommandList(GraphicsDevice graphicsDevice)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        for (var type = graphicsDevice.GetType(); type != null; type = type.BaseType)
+        {
+            foreach (var name in new[] { "InternalMainCommandList", "internalMainCommandList" })
             {
-                var generic = method.MakeGenericMethod(typeof(Vector3));
-                object?[] args = parameters.Length switch
-                {
-                    2 => [commandList, positions],
-                    3 => [commandList, positions, 0],
-                    _ => [commandList, positions, 0, bytes]
-                };
-                generic.Invoke(strideBuffer, args);
-                return true;
-            }
-            catch
-            {
-                // try next overload
+                if (type.GetProperty(name, flags)?.GetValue(graphicsDevice) is CommandList fromProp)
+                    return fromProp;
+                if (type.GetField(name, flags)?.GetValue(graphicsDevice) is CommandList fromField)
+                    return fromField;
             }
         }
 
-        return false;
-    }
-
-    static object? InvokeParameterless(object target, string methodName)
-    {
-        var method = target.GetType().GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
-        return method?.Invoke(target, null);
+        return null;
     }
 
     void DisposeBuffer()

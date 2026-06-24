@@ -32,14 +32,12 @@
             <Pin Id="HACAXf1lyziQXUAO2EvVuG" Name="Impulse Strength" Kind="InputPin" />
             <Pin Id="IcossII2LRpQTGcveFH2ao" Name="Debug Readback" Kind="InputPin" />
             <Pin Id="DeUVXFqlYX4Lx0FYMvIvEg" Name="Softening" Kind="InputPin" />
-            <Pin Id="DjtzM4aKSNMMvcKwiNFhx5" Name="Ring Body Count" Kind="InputPin" />
-            <Pin Id="Amx8nJ30zMpQFhGhQyg1BK" Name="Ring Radius" Kind="InputPin" />
-            <Pin Id="Fgk0JNwrmSIN46Ky5yc513" Name="Force Ring Setup" Kind="InputPin" />
             <Pin Id="JSmYKf7lo30QJbFlp4T7LQ" Name="Is Gpu Ready" Kind="OutputPin" />
             <Pin Id="KXqJ6RdphqyQMCwIp8KTlZ" Name="Body Count" Kind="OutputPin" />
             <Pin Id="J8vxCr0kcQ2MaDBssTF5BU" Name="Positions" Kind="OutputPin" />
             <Pin Id="DrAwfvyWGkgPMqEcNRLNA3" Name="Positions Buffer" Kind="OutputPin" />
             <Pin Id="GnsamXpRp5oLk4seP5R1iG" Name="Init Error" Kind="OutputPin" />
+            <Pin Id="CnOTPFJI8vALJwzGB6NyGh" Name="Device Info" Kind="OutputPin" />
           </Node>
           <Node Bounds="648,220,86,19" Id="JBOxrK52blHMGc9rJPzBmK">
             <p:NodeReference LastCategoryFullName="Stride.Utils" LastDependency="VL.Stride.vl">
@@ -313,7 +311,7 @@
           </Pad>
           <Pad Id="Qr1XFqtuaILOoLA2nvqyaT" Comment="Is Gpu Ready" Bounds="650,470,35,35" ShowValueBox="true" isIOBox="true" />
           <Pad Id="OeFA8xej50nP8hIUwkxjGW" Comment="Body Count" Bounds="787,471,35,15" ShowValueBox="true" isIOBox="true" />
-          <Pad Id="Nzwq6OOQGQoNmzsMW03gM1" Comment="Init Error" Bounds="1177,460,255,23" ShowValueBox="true" isIOBox="true" Value="" />
+          <Pad Id="Nzwq6OOQGQoNmzsMW03gM1" Comment="Init Error" Bounds="1177,460,422,81" ShowValueBox="true" isIOBox="true" Value="UpdateSubresource overload not found on D3D11 device context." />
           <Node Bounds="1864,816,52,19" Id="AoasfeZNmOeOlxL8fwZoB0">
             <p:NodeReference LastCategoryFullName="Fuse.Buffer" LastDependency="VL.Fuse.vl">
               <Choice Kind="NodeFlag" Name="Node" Fixed="true" />
@@ -616,7 +614,7 @@
               <p:buttonmode p:Assembly="VL.UI.Forms" p:Type="VL.HDE.PatchEditor.Editors.ButtonModeEnum">Toggle</p:buttonmode>
             </p:ValueBoxSettings>
           </Pad>
-          <Pad Id="CvL9aHiFOYtLqeOnDPhFdz" Comment="Debug Readback" Bounds="1030,270,35,35" ShowValueBox="true" isIOBox="true" Value="False">
+          <Pad Id="CvL9aHiFOYtLqeOnDPhFdz" Comment="Debug Readback" Bounds="1030,270,35,35" ShowValueBox="true" isIOBox="true" Value="True">
             <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
               <Choice Kind="ImmutableTypeFlag" Name="Boolean" />
             </p:TypeAnnotation>
@@ -624,7 +622,7 @@
               <p:buttonmode p:Assembly="VL.UI.Forms" p:Type="VL.HDE.PatchEditor.Editors.ButtonModeEnum">Toggle</p:buttonmode>
             </p:ValueBoxSettings>
           </Pad>
-          <Pad Id="GZcTRhTSRgEMxiKz8qhcUo" Comment="Positions" Bounds="924,491,35,33" ShowValueBox="true" isIOBox="true" />
+          <Pad Id="GZcTRhTSRgEMxiKz8qhcUo" Comment="Positions" Bounds="924,491,67,95" ShowValueBox="true" isIOBox="true" />
           <Overlay Id="PHJ200iJ8xhQYqQd9KnuHU" Name="Create Random Data" Bounds="524,-387,521,476" />
           <Overlay Id="RSGKWsqOrSVMzmgYTLzfiA" Name="N-Body Sim" Bounds="596,122,785,444" />
           <Overlay Id="JFTq5AOqdYwLUjVgRocW5R" Name="Positions" Bounds="1009,741,304,244" />
@@ -659,6 +657,18 @@
               <Choice Kind="TypeFlag" Name="Integer32" />
             </p:TypeAnnotation>
           </Pad>
+          <Node Bounds="721,891,81,19" Id="LCNy9ZmqzeILaeQKcYurNW">
+            <p:NodeReference LastCategoryFullName="Stride.Buffers.ReadBack" LastDependency="VL.Stride.Runtime.vl">
+              <Choice Kind="NodeFlag" Name="Node" Fixed="true" />
+              <Choice Kind="ProcessAppFlag" Name="ReadBackVec3" />
+            </p:NodeReference>
+            <Pin Id="RVPQEz8mq3aOU7DifTR7L3" Name="Node Context" Kind="InputPin" IsHidden="true" />
+            <Pin Id="P46NpFF0qcHOPVOU0WHaTe" Name="Buffer" Kind="InputPin" />
+            <Pin Id="CIsuhfhYX2tNJiWwNaWgrg" Name="Element Count" Kind="InputPin" DefaultValue="22" />
+            <Pin Id="CfpbjEGCDluOm4lYfyywak" Name="Elements Per Buffer Structure" Kind="InputPin" />
+            <Pin Id="K6YjS9gbWOINzhhayl2UiL" Name="Output" Kind="OutputPin" />
+          </Node>
+          <Pad Id="RDzE8ES57ShQFOdAyCJBUu" Comment="" Bounds="715,980,149,122" ShowValueBox="true" isIOBox="true" />
         </Canvas>
         <Patch Id="MtiCeAQnRf4MLP3rmCR02Y" Name="Create" />
         <Patch Id="LimXH9mYuqfMsuus9ATYbU" Name="Update" ParticipatingElements="SvhGBYv2XOFNLzw2Eh84Mm,E7XcSC3Ay46Lrp4VmeV6vi,HxUAVtdf6H4LU1M0uVLAZe,Dg7FZyE1a9IOXVuLJhDjk0" />
@@ -667,7 +677,6 @@
           <Fragment Id="H5yrALlA1c3LLH6OsRAqbi" Patch="LimXH9mYuqfMsuus9ATYbU" Enabled="true" />
         </ProcessDefinition>
         <Link Id="VfPfJLRR3vfPzNhWEBqUEZ" Ids="BEno48K7LcMNmVuwf5Y3gW,GwYujq9TGvTNntMNbx3Q4l" />
-        <Link Id="BE0ELXOpaefMA3P8jtF9HG" Ids="DrAwfvyWGkgPMqEcNRLNA3,Q61JlL0juU1LaZ683aAFiJ" />
         <Link Id="KHmmJ2zpcrBPCr0AThJfb9" Ids="HfS5WqN4BjBPnBR2cr8iVe,EXJYeDF8xQSPeU3i3bcKOZ" />
         <Link Id="DnahzoQWHvzLPPEIZoo4Pw" Ids="V5CMxnVIdedPdIcjrSgUUI,BYFV7cmdBU0QAGbaBQEWb0" />
         <Link Id="MsRhHlfKVwTQHREmR9nbVe" Ids="H0zaD3zitKiM7kKVt963zc,JwH3ISzoxiVPRl1j91dtfL" />
@@ -727,19 +736,19 @@
         <Link Id="IyqGbQBkxYINNBQQhkZlcb" Ids="KJ1HEOzYElZM9kttqKowiP,HkhftDZ48yFMeBFVcjJcjK" />
         <Link Id="OftViiWUmVYP3PiiqvAO9k" Ids="Ee9QzYhSoaZL6Twui9wyWs,JtR2l6mj6ItPODMvsKOpL3" />
         <Link Id="H9Azd5gP6mIM8tDDmBymmW" Ids="UFkAohpw9q7MqGJFu9igiO,U1Wnyt0svy3L4VxYbUdWG7" />
-        <Link Id="F242dlGJLOCNyE1XNZQZx9" Ids="KlqOcIq6woENByrMsWh6rg,Fgk0JNwrmSIN46Ky5yc513" />
         <Link Id="DRpXJ4lFxnwNKfXE0Zw7ve" Ids="CvL9aHiFOYtLqeOnDPhFdz,IcossII2LRpQTGcveFH2ao" />
         <Link Id="PzQBqs1NQO2PQP8RU7E6IS" Ids="J8vxCr0kcQ2MaDBssTF5BU,GZcTRhTSRgEMxiKz8qhcUo" />
         <Link Id="VxucshbkeBkNf2whYMNfnf" Ids="CRT8V4FV9WVLPpcjkafatg,Kc2WNBsjysJNGZoZ7cDe7i" />
         <Link Id="Je6GexcdKkuLzESc7QlnSS" Ids="CRT8V4FV9WVLPpcjkafatg,S4ZuvT6sMSiP8cazlAypO1" />
         <Link Id="JneFv0GBQk0OsTqamzRoNT" Ids="CRT8V4FV9WVLPpcjkafatg,Cgz3WYmmGxjNtt0bL1VqPr" />
-        <Link Id="RingBodyCountLink" Ids="CRT8V4FV9WVLPpcjkafatg,DjtzM4aKSNMMvcKwiNFhx5" />
         <Link Id="SvhGBYv2XOFNLzw2Eh84Mm" Ids="CRT8V4FV9WVLPpcjkafatg,RiF3PaahUWPOjU0JFVrgtj" />
         <Link Id="E7XcSC3Ay46Lrp4VmeV6vi" Ids="CRT8V4FV9WVLPpcjkafatg,O5xq79Y33GLMmI0U3GA1tw" />
         <Link Id="HxUAVtdf6H4LU1M0uVLAZe" Ids="CRT8V4FV9WVLPpcjkafatg,C5tqgo3YXE9L3UYwQvDm98" />
         <Link Id="KoIsqaxgGUEN1fKfgof3YF" Ids="A8ub37FZ5tUNe9wzRir5Sn,RXTr2HBjOQaLALsxpIGQko" />
         <Link Id="NM1nhecuvJQLNSCwze98Qu" Ids="PGKjYRlUL10NT97fzHrbfZ,LYWyF4xLqbaNeON9LKXN3z" />
         <Link Id="Dg7FZyE1a9IOXVuLJhDjk0" Ids="CRT8V4FV9WVLPpcjkafatg,PGKjYRlUL10NT97fzHrbfZ" />
+        <Link Id="PyrFU9mGdcDNQctLPCn743" Ids="DrAwfvyWGkgPMqEcNRLNA3,P46NpFF0qcHOPVOU0WHaTe" />
+        <Link Id="B1n6dfCXRZuO6uX5EegYVX" Ids="K6YjS9gbWOINzhhayl2UiL,RDzE8ES57ShQFOdAyCJBUu" />
       </Patch>
     </Node>
   </Patch>
