@@ -80,6 +80,7 @@ public sealed class NBodySimulation : IDisposable
                 solver.ApplyImpulses(impulses, impulseStrength);
 
             solver.Step(deltaTime, gravity, timeScale, softening);
+            solver.SyncRenderBuffer();
             positionsBuffer = solver.PositionsBuffer;
             if (debugReadback)
                 positions = solver.DownloadPositions();

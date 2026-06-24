@@ -15,6 +15,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint forceKernel;
     nint updateKernel;
     nint impulseKernel;
+    nint packKernel;
     nint posDevice;
     nint velDevice;
     nint accDevice;
@@ -113,6 +114,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out forceKernel, module, "calculate_forces"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out updateKernel, module, "update"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out impulseKernel, module, "apply_impulses"));
+        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out packKernel, module, "pack_positions"));
         kernelsLoaded = true;
         lastError = "";
     }
@@ -244,8 +246,6 @@ sealed unsafe class CudaNBodySolver : IDisposable
         nint dVel = velDevice;
         Launch(updateKernel, blocks, threads, 0,
             dPos, dVel, dAcc, n, timeStep);
-
-        SyncRenderBuffer();
     }
 
     public void ApplyImpulses(Spread<Vector3> impulses, float impulseStrength)
@@ -354,18 +354,28 @@ sealed unsafe class CudaNBodySolver : IDisposable
             CudaDriver.Check(CudaDriver.cuMemcpyHtoD_v2(posDevice, (nint)p, (ulong)(bodyCount * Float4Bytes)));
             CudaDriver.Check(CudaDriver.cuMemcpyHtoD_v2(velDevice, (nint)v, (ulong)(bodyCount * Float4Bytes)));
         }
-
-        SyncRenderBuffer();
     }
 
-    void SyncRenderBuffer()
+    /// <summary>Pack physics positions into the Fuse render buffer (call once per frame).</summary>
+    public void SyncRenderBuffer()
     {
-        if (posDevice == 0 || bodyCount == 0 || posInterop?.IsReady != true)
+        if (posDevice == 0 || bodyCount == 0 || posInterop?.IsReady != true || packKernel == 0)
             return;
 
         try
         {
-            posInterop.CopyFromDevice(posDevice, bodyCount, EnsureContext);
+            EnsureContext();
+            var blocks = (uint)((bodyCount + BlockSize - 1) / BlockSize);
+            var threads = (uint)BlockSize;
+
+            posInterop.WithMappedPointer(mappedDst =>
+            {
+                int n = bodyCount;
+                nint src = posDevice;
+                nint dst = mappedDst;
+                Launch(packKernel, blocks, threads, 0, src, dst, n);
+            }, EnsureContext);
+
             lastError = "";
         }
         catch (Exception ex)

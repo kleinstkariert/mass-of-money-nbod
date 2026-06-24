@@ -80,3 +80,19 @@ extern "C" __global__ void apply_impulses(
     vel[i].y += impulse[i].y * strength;
     vel[i].z += impulse[i].z * strength;
 }
+
+extern "C" __global__ void pack_positions(
+    const float4* __restrict__ src,
+    float* __restrict__ dst,
+    const int numBodies)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= numBodies)
+        return;
+
+    const float4 p = src[i];
+    const int o = i * 3;
+    dst[o + 0] = p.x;
+    dst[o + 1] = p.y;
+    dst[o + 2] = p.z;
+}

@@ -3,13 +3,14 @@ using Stride.Graphics;
 
 namespace VL.NBody.CUDA;
 
-/// <summary>Stride D3D11 structured buffer registered for CUDA kernel access (zero-copy render path).</summary>
+/// <summary>Stride Vector3 D3D11 buffer registered for CUDA — Fuse Position attribute compatible.</summary>
 sealed unsafe class CudaInteropBuffer : IDisposable
 {
-    const int Float4Bytes = 16;
+    const uint RegisterFlagsWriteDiscard = 2;
 
     Stride.Graphics.Buffer? strideBuffer;
     nint cudaResource;
+    bool isMapped;
     int elementCount;
     GraphicsDevice? device;
 
@@ -33,60 +34,55 @@ sealed unsafe class CudaInteropBuffer : IDisposable
 
         ensureCudaContext();
 
-        // StructuredBuffer flag is required — without it Stride leaves StructureByteStride at 0
-        // and internal view setup can throw DivideByZeroException.
-        var initial = new Vector4[count];
+        var initial = new Vector3[count];
         strideBuffer = Stride.Graphics.Buffer.New(graphicsDevice, initial,
             BufferFlags.StructuredBuffer | BufferFlags.ShaderResource,
             GraphicsResourceUsage.Default);
 
         var nativePtr = StrideNativeInterop.GetD3D11ResourcePointer(strideBuffer);
-        CudaDriver.Check(CudaDriver.cuGraphicsD3D11RegisterResource(out cudaResource, nativePtr, 0));
+        CudaDriver.Check(CudaDriver.cuGraphicsD3D11RegisterResource(
+            out cudaResource, nativePtr, RegisterFlagsWriteDiscard));
     }
 
-    /// <summary>GPU-only copy from a CUDA device pointer into the registered D3D11 buffer.</summary>
-    public void CopyFromDevice(nint srcDevice, int count, Action ensureCudaContext)
+    /// <summary>Map interop buffer, run action with device pointer, then always unmap.</summary>
+    public void WithMappedPointer(Action<nint> action, Action ensureCudaContext)
     {
-        if (!IsReady || count <= 0 || srcDevice == 0)
+        if (!IsReady)
             return;
 
         ensureCudaContext();
+        ForceUnmap();
 
-        var dst = MapDevicePointer();
+        nint resource = cudaResource;
+        CudaDriver.Check(CudaDriver.cuGraphicsMapResources(1, &resource, 0));
+        CudaDriver.Check(CudaDriver.cuGraphicsResourceGetMappedPointer(out var mappedPtr, out _, cudaResource));
+        isMapped = true;
+
         try
         {
-            CudaDriver.Check(CudaDriver.cuMemcpyDtoD_v2(
-                dst, srcDevice, (ulong)(count * Float4Bytes)));
+            action(mappedPtr);
             CudaDriver.Check(CudaDriver.cuCtxSynchronize());
         }
         finally
         {
-            Unmap();
+            ForceUnmap();
         }
     }
 
-    public nint MapDevicePointer()
+    void ForceUnmap()
     {
-        if (!IsReady)
-            throw new InvalidOperationException("CUDA graphics resource is not registered.");
-
-        nint resource = cudaResource;
-        CudaDriver.Check(CudaDriver.cuGraphicsMapResources(1, &resource, 0));
-        CudaDriver.Check(CudaDriver.cuGraphicsResourceGetMappedPointer(out var ptr, out _, cudaResource));
-        return ptr;
-    }
-
-    public void Unmap()
-    {
-        if (!IsReady)
+        if (!IsReady || !isMapped)
             return;
 
         nint resource = cudaResource;
-        CudaDriver.Check(CudaDriver.cuGraphicsUnmapResources(1, &resource, 0));
+        CudaDriver.cuGraphicsUnmapResources(1, &resource, 0);
+        isMapped = false;
     }
 
     void DisposeInterop()
     {
+        ForceUnmap();
+
         if (cudaResource != 0)
         {
             CudaDriver.cuGraphicsUnregisterResource(cudaResource);

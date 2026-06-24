@@ -30,7 +30,7 @@ There is no separate `VL.Fuse_HDE_Plugin` dependency entry in Gamma 7.2 — Fuse
 | Pin | Type | Notes |
 |-----|------|-------|
 | `Graphics Device` | Stride GraphicsDevice | **required** — wire `GraphicsDevice` node → this pin before sim runs |
-| `Positions Buffer` | Stride Buffer | float4 `(x,y,z,mass)` — wire to Fuse `BufferIn` |
+| `Positions Buffer` | Stride Buffer | **Vector3** positions — wire to Fuse `BufferIn` |
 | `Debug Readback` | bool | optional CPU spread for debugging (default off) |
 | `Positions` | Spread Vector3 | only filled when `Debug Readback` is true |
 | `Is Gpu Ready` | bool | needs PTX + CUDA driver |
@@ -73,14 +73,16 @@ That is separate from your Fuse logic — it tells the sim which GPU Stride is u
 3. In the compute stage, read positions with `DispatchThreadId` + `GetItem` / `Mod` and `Set` the `Position` attribute.
 4. Add `Color` / `Size` attributes (constants or separate buffers).
 5. Render with `Sprite` → `BufferToRenderEntity` → `RootScene` / `SceneWindow`.
-6. Element type for the simulation buffer: **Vector4** (mass in `.W`). Set Fuse `BufferIn` type to **Vector4**, not Vector3 — stride must be 16 bytes.
+6. Fuse `BufferIn` type: **Vector3** → `GetItem` → `Set` **Position** (standard Fuse sprite path).
 7. Keep **`Debug Readback` false** for production — do not render from the `Positions` spread.
 
 ### GPU path (no CPU roundtrip)
 
-Physics runs on a dedicated CUDA buffer. After each step, positions are copied **GPU→GPU** into the registered D3D11 `Positions Buffer` via `cuMemcpyDtoD` (map → copy → sync → unmap). Fuse reads that same Stride buffer.
+Physics uses internal `float4` (mass in `.w`). After each step a CUDA kernel packs **xyz** into the registered D3D11 `Positions Buffer` (Vector3). Fuse reads that buffer directly.
 
-If Fuse `ReadBackBuffer` shows zeros but `Debug Readback` spread is correct, check `Init Error` for interop failures (`invalid resource handle`) and confirm Fuse `BufferIn` type is **Vector4**.
+Do not use `ReadBackVec4` on `Positions Buffer` — it is Vector3. Use Fuse `ReadBackVec3` for debug only.
+
+If `Init Error` says `resource already mapped`, rebuild the DLL — interop map/unmap must complete before Fuse touches the buffer.
 
 Help: F1 → search `BufferIn`, `BufferToRenderEntity`, or *HowTo Use Static Buffer Inputs*.
 
