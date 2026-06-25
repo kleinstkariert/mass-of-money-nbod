@@ -4,9 +4,10 @@
 
 ```powershell
 scripts\build_nbody_ptx.ps1
-cd src\VL.NBody.CUDA
-dotnet build -c Release
+dotnet build src\VL.NBody.CUDA\VL.NBody.CUDA.csproj -c Release
 ```
+
+Quit Gamma before building (DLL lock).
 
 ## Register library
 
@@ -14,91 +15,65 @@ Dependencies → Files → `lib\VL.NBody.CUDA.dll` (do **not** use the VL NuGet 
 
 ## Dependencies
 
-Add to your document:
-
 | Package | Notes |
 |---------|-------|
 | `VL.Stride` | GraphicsDevice + scene |
-| `VL.Stride.HDE` | Stride editor nodes (if needed) |
 | `VL.Fuse` | GPU particle rendering |
 | `VL.NBody.CUDA.dll` | file reference |
-
-There is no separate `VL.Fuse_HDE_Plugin` dependency entry in Gamma 7.2 — Fuse ships as `VL.Fuse`.
 
 ## Nodes (`NBody`)
 
 | Pin | Type | Notes |
 |-----|------|-------|
-| `Graphics Device` | Stride GraphicsDevice | **required** — wire `GraphicsDevice` node → this pin before sim runs |
-| `Positions Buffer` | Stride Buffer | **Vector3** positions — wire to Fuse `BufferIn` |
-| `Debug Readback` | bool | optional CPU spread for debugging (default off) |
-| `Positions` | Spread Vector3 | only filled when `Debug Readback` is true |
-| `Is Gpu Ready` | bool | needs PTX + CUDA driver |
-| `Device Info` | string | CUDA GPU name when init succeeded |
-| `Load Bodies` | bang + pos/vel/mass spreads | from patch |
-| `Force Ring Setup` | bang | removed — load bodies via `Load Bodies` |
+| `Graphics Device` | Stride GraphicsDevice | **required** |
+| `Positions Buffer` | Stride Buffer (Vector3) | wire to Fuse `BufferIn` |
+| `Load Bodies` | bang | + position / velocity / mass spreads |
+| `Debug Readback` | bool | optional CPU spread (default off) |
+| `Positions` | Spread Vector3 | only when `Debug Readback` true |
+| `Is Gpu Ready` | bool | |
+| `Device Info` | string | CUDA GPU name |
+| `Init Error` | string | empty = OK |
 
-## Retest after rebuild
+Ring setup pins were removed — load bodies explicitly via spreads.
 
-Only do this when `lib\VL.NBody.CUDA.dll` was rebuilt:
-
-1. **Quit Gamma** before building (so the DLL is not locked).
-2. Build the DLL (`dotnet build -c Release` in `src\VL.NBody.CUDA`).
-3. **Start Gamma** and open your patch.
-
-You do **not** need to remove/re-add the file reference if Gamma was closed during the build — Gamma loads the DLL from disk when the patch opens.
-
-### Wiring check
-
-On the **`NBodySimulation`** node there is an **input pin** named **`Graphics Device`**.
-
-Wire it **from** a Stride **`GraphicsDevice`** node (node browser → `GraphicsDevice`, category Stride / Utils).  
-That is separate from your Fuse logic — it tells the sim which GPU Stride is using.
+## Wiring
 
 ```
-[GraphicsDevice] ──wire──► [NBodySimulation / Graphics Device input pin]
+[GraphicsDevice] ──► [NBodySimulation / Graphics Device]
+[NBodySimulation / Positions Buffer] ──► [Fuse BufferIn]
 ```
 
-### What to watch
+Compute stage: `DispatchThreadId` + `Mod` + `GetItem` → `Set Position` → `Sprite` → `BufferToRenderEntity`.
 
-| Pin | OK |
-|-----|-----|
+| Check | OK |
+|-------|-----|
 | `Init Error` | empty |
 | `Is Gpu Ready` | true |
 | `Body Count` | > 0 |
-| `Device Info` | GPU name (e.g. RTX 4080) when CUDA init succeeded |
+| `Time Scale` | > 0 |
+| Fuse element count | matches `Body Count` |
 
-1. Wire **`GraphicsDevice` → `NBodySimulation` → `Graphics Device`** (data flows into the sim node).
-2. Wire **`NBodySimulation` → `Positions Buffer` → Fuse `BufferIn`** (in a compute stage, like the Fuse help patch *HowTo Use Static Buffer Inputs*).
-3. In the compute stage, read positions with `DispatchThreadId` + `GetItem` / `Mod` and `Set` the `Position` attribute.
-4. Add `Color` / `Size` attributes (constants or separate buffers).
-5. Render with `Sprite` → `BufferToRenderEntity` → `RootScene` / `SceneWindow`.
-6. Fuse `BufferIn` type: **Vector3** → `GetItem` → `Set` **Position** (standard Fuse sprite path).
-7. Keep **`Debug Readback` false** for production — do not render from the `Positions` spread.
+Keep **`Debug Readback` false** in production.
 
-### GPU path
+## GPU data path
 
-Physics stays on GPU (`float4` with mass in `.w`). Each frame a CUDA kernel packs xyz into a staging buffer, then positions are uploaded to the Stride **Vector3** `Positions Buffer` for Fuse.
+1. Physics: CUDA `float4` (xyz + mass in `.w`), tiled **O(N²)** forces
+2. Render sync: `pack_positions` kernel → staging buffer → **CPU upload** to Stride buffer
+3. Fuse reads `Positions Buffer` on GPU
 
-Do not use `ReadBackVec4` — use **`ReadBackVec3`**. Stride 12-byte stride is correct for Vector3.
+Stride 12-byte stride is correct for Vector3. Use **`ReadBackVec3`**, not `ReadBackVec4`.
 
-Help: F1 → search `BufferIn`, `BufferToRenderEntity`, or *HowTo Use Static Buffer Inputs*.
-
-## Checking `Init Error`
-
-Wire the **`Init Error`** output pin to a **string IOBox** (right-click canvas → IOBox, set type to String) to see errors in the patch. An empty string means no error.
-
-Runtime failures (CUDA interop, missing PTX, etc.) are also written here instead of only showing as a red exception tooltip.
+> **Planned:** eliminate the CPU readback/upload step (GPU-only path into D3D11 buffer).
 
 ## Troubleshooting
 
 | Error | Fix |
 |-------|-----|
-| `invalid device ordinal` | CUDA init ran before GPU was ready — rebuild DLL, ensure `Graphics Device` is wired, restart Gamma |
-| `Graphics Device not connected` | Wire Stride `GraphicsDevice` → `NBodySimulation` |
-| Error on patch open (toggles off) | Normal — ring auto-setup runs frame 1 when `Body Count` is 0. Not a wiring-order issue. |
-| `Positions Buffer` is null | `Graphics Device` not connected or sim not stepped yet |
-| `Attempted to divide by zero` | Rebuild DLL — position buffer must use `StructuredBuffer` flag (fixed in current build) |
-| Fuse shows nothing | Check `ElementCount` on Fuse `StructuredBufferResource` matches `Body Count` |
-| Fuse `Mod` divide by zero | Wire Fuse `Element Count` / `Mod` divisor to `Body Count` (must be > 0), not 0 |
-| Simulation frozen | Set `Time Scale` > 0 (0 skips physics stepping) |
+| `Graphics Device not connected` | Wire Stride `GraphicsDevice` |
+| `Positions Buffer` null | Graphics device not wired or no bodies loaded |
+| Fuse `Mod` divide by zero | Wire divisor to `Body Count` (> 0) |
+| Simulation frozen | `Time Scale` > 0 |
+| Poor performance at 100k | Expected — O(N²) physics; Barnes–Hut not implemented yet |
+| `invalid device ordinal` | Rebuild, wire graphics device, restart Gamma |
+
+Wire **`Init Error`** to a string IOBox to see runtime failures.
