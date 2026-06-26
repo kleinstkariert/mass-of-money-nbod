@@ -127,27 +127,38 @@ Dependencies: `VL.Stride`, `VL.Fuse`, `VL.NBody.CUDA.dll`.
 
 ---
 
+## Verified performance (2026-06-24)
+
+RTX 4080 Laptop, O(N²) tiled kernel, CommandList render path:
+
+| Bodies | FPS |
+|--------|-----|
+| 50k | ~60 |
+| 100k | ~30 |
+
+`Init Error` empty. CUDA–D3D11 interop falls back to `SetData` (non-blocking).
+
+## Patch rules (`GPU_StrideFuseTest.vl`)
+
+- **One link** from `Positions Buffer` → Fuse `BufferIn` only
+- Do **not** wire `Body Count` → `ReadBackVec3` element count (startup `IndexOutOfRangeException`)
+- Use `Debug Readback` on the node for CPU inspection instead
+
+---
+
 ## Next work
 
-### 1. Remove DtoH render upload (priority)
+### 1. Barnes–Hut (priority)
 
-Goal: `pack_positions` → D3D11 `Positions Buffer` on GPU only.
+See `docs/barnes-hut.md`. Port without dynamic parallelism; auto-select when `N > threshold`.
 
-Options to explore:
+### 2. CUDA–D3D11 zero-copy (low)
 
-- Revisit `cuGraphicsD3D11RegisterResource` + `cuMemcpyDtoD` into mapped buffer (with correct `SharpDXInterop.GetNativeResource` COM objects, single map/frame)
-- Register Stride buffer once; pack kernel writes via mapped pointer or DtoD to registered resource
-- Defer upload to render phase if command-list timing is an issue
-
-Avoid per-frame `cuMemcpyDtoH` + `hostRender[]` + `SetData`.
-
-### 2. Barnes–Hut
-
-Port or adapt `cuda/reference/DynamicPar_NlogN/` for N log N forces at 100k+.
+Interop map still fails; CommandList upload is sufficient for now.
 
 ### 3. CSV
 
-Schema in `docs/dataset-schema.md` — user loads via spreads manually; dedicated loader node optional.
+Skipped — manual spreads in patch.
 
 ---
 
@@ -161,3 +172,4 @@ Schema in `docs/dataset-schema.md` — user loads via spreads manually; dedicate
 | `docs/setup.md` | Toolchain install |
 | `docs/agent-handoff.md` | This file — agent context |
 | `docs/error-reports/` | Failure log for rollbacks and retries |
+| `docs/barnes-hut.md` | Barnes–Hut implementation plan |

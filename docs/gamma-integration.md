@@ -26,21 +26,19 @@ Dependencies → Files → `lib\VL.NBody.CUDA.dll` (do **not** use the VL NuGet 
 | Pin | Type | Notes |
 |-----|------|-------|
 | `Graphics Device` | Stride GraphicsDevice | **required** |
-| `Positions Buffer` | Stride Buffer (Vector3) | wire to Fuse `BufferIn` |
+| `Positions Buffer` | Stride Buffer (Vector3) | **one consumer** — wire to Fuse `BufferIn` only |
 | `Load Bodies` | bang | + position / velocity / mass spreads |
-| `Debug Readback` | bool | optional CPU spread (default off) |
+| `Debug Readback` | bool | optional CPU spread (default off) — use instead of `ReadBackVec3` on the buffer |
 | `Positions` | Spread Vector3 | only when `Debug Readback` true |
 | `Is Gpu Ready` | bool | |
 | `Device Info` | string | CUDA GPU name |
 | `Init Error` | string | empty = OK |
 
-Ring setup pins were removed — load bodies explicitly via spreads.
-
 ## Wiring
 
 ```
 [GraphicsDevice] ──► [NBodySimulation / Graphics Device]
-[NBodySimulation / Positions Buffer] ──► [Fuse BufferIn]
+[NBodySimulation / Positions Buffer] ──► [Fuse BufferIn]   (single link only)
 ```
 
 Compute stage: `DispatchThreadId` + `Mod` + `GetItem` → `Set Position` → `Sprite` → `BufferToRenderEntity`.
@@ -51,19 +49,32 @@ Compute stage: `DispatchThreadId` + `Mod` + `GetItem` → `Set Position` → `Sp
 | `Is Gpu Ready` | true |
 | `Body Count` | > 0 |
 | `Time Scale` | > 0 |
-| Fuse element count | matches `Body Count` |
+| Fuse `Mod` / element count | matches `Body Count` (> 0) |
 
 Keep **`Debug Readback` false** in production.
 
+## Patch pitfalls (learned)
+
+| Mistake | Result |
+|---------|--------|
+| **Two links into `Positions Buffer`** | Invalid / fragile wiring (e.g. Fuse + `ReadBackVec3`) |
+| **`Body Count` → `ReadBackVec3` element count** | `IndexOutOfRangeException` at startup (count is 0 before bodies load) |
+| Fuse `Mod` divisor = 0 | Divide-by-zero in patch |
+| `Time Scale` = 0 | Physics skipped |
+
+For GPU buffer inspection, either use **`Debug Readback`** on the node or connect `ReadBackVec3` only after sim runs with a **fixed** element count — not live `Body Count` on frame 0.
+
 ## GPU data path
 
-1. Physics: CUDA `float4` (xyz + mass in `.w`), tiled **O(N²)** forces
-2. Render sync: `pack_positions` kernel → staging buffer → **CPU upload** to Stride buffer
-3. Fuse reads `Positions Buffer` on GPU
+1. Physics: CUDA `float4` (xyz + mass in `.w`), tiled O(N²) forces
+2. Render: `pack_positions` → CommandList `SetData` → `Positions Buffer`
+3. Fuse reads buffer on GPU
 
-Stride 12-byte stride is correct for Vector3. Use **`ReadBackVec3`**, not `ReadBackVec4`.
+Stride 12-byte stride is correct for Vector3.
 
-> **Planned:** eliminate the CPU readback/upload step (GPU-only path into D3D11 buffer).
+## Performance (reference)
+
+RTX 4080 Laptop, O(N²) kernel: ~60 fps @ 50k, ~30 fps @ 100k. Barnes–Hut target: better scaling beyond ~10k.
 
 ## Troubleshooting
 
@@ -73,7 +84,6 @@ Stride 12-byte stride is correct for Vector3. Use **`ReadBackVec3`**, not `ReadB
 | `Positions Buffer` null | Graphics device not wired or no bodies loaded |
 | Fuse `Mod` divide by zero | Wire divisor to `Body Count` (> 0) |
 | Simulation frozen | `Time Scale` > 0 |
-| Poor performance at 100k | Expected — O(N²) physics; Barnes–Hut not implemented yet |
-| `invalid device ordinal` | Rebuild, wire graphics device, restart Gamma |
+| `ReadBackVec3` index error | Do not wire `Body Count` to element count at startup |
 
 Wire **`Init Error`** to a string IOBox to see runtime failures.

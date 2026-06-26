@@ -8,7 +8,7 @@
 
 GPU N-body simulation fed by **large datasets** (xyz, mass, velocity, impulses on data change).  
 **Gamma** controls look (Fuse/Stride) and animation (gravity, speed, impulse strength).  
-**Physics** on CUDA; scale to 100k+ bodies via Barnes–Hut later.
+**Physics** on CUDA; Barnes–Hut for sustained 100k+ bodies.
 
 ## Do NOT build
 
@@ -34,7 +34,7 @@ Quit Gamma before rebuilding (DLL file lock).
 
 ## Current milestone (done)
 
-GPU `NBodySimulation` in Gamma with:
+GPU `NBodySimulation` in Gamma — verified on RTX 4080:
 
 | Feature | Status |
 |---------|--------|
@@ -45,22 +45,25 @@ GPU `NBodySimulation` in Gamma with:
 | Optional `Debug Readback` CPU spread | Done |
 | `Is Gpu Ready`, `Init Error`, `Device Info` | Done |
 
-**Algorithm:** tiled all-pairs **O(N²)** (`kernels/nbody_kernels.cu`, BLOCK=256).  
-Practical limit today: ~1k–4k bodies at interactive rates.
+**Measured (user, O(N²) tiled):** ~60 fps @ 50k bodies, ~30 fps @ 100k bodies.
 
-**Render path:** CUDA physics (`float4` pos+mass) → `pack_positions` kernel → **DtoH** → Stride `SetData` upload.  
-Works but not zero-copy; per-frame CPU roundtrip is the next GPU optimisation target.
+**Physics:** tiled all-pairs **O(N²)** (`kernels/nbody_kernels.cu`, BLOCK=256).
 
-## Next (priority order)
+**Render:** `pack_positions` → CommandList `SetData` upload (primary path). CUDA–D3D11 interop is attempted first but falls back; `Init Error` stays empty when fallback succeeds.
 
-1. **Remove DtoH render upload** — GPU pack → D3D11 buffer without CPU readback (CUDA–D3D11 interop or equivalent)
-2. **Barnes–Hut** — O(N log N) forces for 100k+ bodies (`cuda/reference/DynamicPar_NlogN/`)
-3. **CSV → spreads** — straightforward; schema in `docs/dataset-schema.md` (low priority)
+**CSV:** skipped for now — load spreads manually in patch.
+
+## Next (priority)
+
+1. **Barnes–Hut** — O(N log N) forces (`cuda/reference/DynamicPar_NlogN/`, new `barnes_hut_kernels.cu`)
+2. **CUDA–D3D11 zero-copy** — interop map still fails; CommandList path is good enough for now
+3. **CSV → spreads** — optional later (`docs/dataset-schema.md`)
 
 ## Reference code
 
 | Path | Purpose |
 |------|---------|
-| `cuda/reference/AllPairs_N2/` | Tiled O(N²) kernels (current approach) |
-| `cuda/reference/DynamicPar_NlogN/` | Barnes–Hut octree (future) |
-| `gamma/tests/GPU_StrideFuseTest.vl` | Fuse + Stride integration test patch |
+| `cuda/reference/AllPairs_N2/` | Tiled O(N²) kernels (current) |
+| `cuda/reference/DynamicPar_NlogN/` | Barnes–Hut octree (reference) |
+| `gamma/tests/GPU_StrideFuseTest.vl` | Fuse + Stride test patch |
+| `docs/barnes-hut.md` | BH implementation plan |

@@ -1,8 +1,25 @@
 # CUDA–D3D11 interop: invalid device context
 
 **Date:** 2026-06-24  
-**Status:** fix in progress — fallback works at 60fps / 50k; interop map still failing  
-**Last known-good commit:** `a5ba7ee` — Fuse `Positions Buffer` via `CommandList.SetData` + DtoH pack  
+**Status:** fallback works; interop map still failing (non-blocking)  
+**Last known-good commit:** `a5ba7ee` — Fuse via `CommandList.SetData` only  
+
+---
+
+## Update 2026-06-24 — user confirmed working
+
+| Observation | Detail |
+|-------------|--------|
+| `Init Error` | empty |
+| Fuse + physics | OK |
+| Performance | ~60 fps @ 50k, ~30 fps @ 100k (O(N²), RTX 4080) |
+| Render path | CommandList `SetData` fallback (interop disabled after first map failure) |
+| Patch | User removed DoF; disconnected `ReadBackVec3`; single link to `Positions Buffer` |
+
+### Patch wiring (do not repeat)
+
+- **Do not** fan-out `Positions Buffer` to Fuse **and** `ReadBackVec3`
+- **Do not** wire `Body Count` → `ReadBackVec3` element count (startup index error)
 
 ---
 
