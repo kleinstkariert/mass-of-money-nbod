@@ -56,10 +56,10 @@ Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). 
 
 ### Phase 1 (current)
 - [x] Plan doc
-- [ ] `compute_bounds` — device min/max over positions
-- [ ] `bh_build_leaves` — morton codes + sort (CUB or custom)
-- [ ] `bh_build_tree` — parallel hierarchy
-- [ ] `bh_calculate_forces` — stack traversal, θ criterion
+- [x] `bh_reduce_bounds` — per-block AABB reduction
+- [x] `bh_morton_codes` — 30-bit morton per body
+- [x] `bh_calculate_forces` — stack traversal (needs built tree)
+- [ ] `bh_build_tree` — sort morton + construct `BhNode[]` on device
 - [ ] Solver switch by body count
 - [ ] Validate vs all-pairs on small N
 

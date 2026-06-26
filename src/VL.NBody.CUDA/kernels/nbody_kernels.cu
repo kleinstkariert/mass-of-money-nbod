@@ -96,3 +96,5 @@ extern "C" __global__ void pack_positions(
     dst[o + 1] = p.y;
     dst[o + 2] = p.z;
 }
+
+#include "barnes_hut_kernels.cu"
