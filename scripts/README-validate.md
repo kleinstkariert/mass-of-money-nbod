@@ -21,9 +21,15 @@ Optional body counts:
 3. Writes `artifacts\validation-report.txt`
 4. Exit **0** = pass, **1** = fail
 
-**This does not read your Gamma Average IOBox.** It computes the same mass-weighted centroid on GPU and compares BH vs all-pairs trajectories.
+**Pass criteria (10 seconds, ~2084 steps at gamma dt×timeScale):**
 
-**Corner collapse signal:** `cornerBias` in the report — large **delta** between BH and pairs means corner collapse. Small drift on both is normal.
+- Mass-weighted **COM drift** from start must stay **&lt; 0.1** for **both** BH and all-pairs
+- BH and all-pairs COM must agree within **0.05**
+- All three COM components drifting strongly negative (or positive) together = **corner collapse**
+
+**This does not read your Gamma Average IOBox.** It computes mass-weighted COM on GPU.
+
+**Corner collapse signal in Gamma:** `Position Average` or readback average with **all three components** far below zero (e.g. −12, −11, −9) while the cloud started near the origin.
 
 **Before running:** quit Gamma (unlocks `lib\VL.NBody.CUDA.dll`). After code changes also run:
 

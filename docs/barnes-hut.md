@@ -1,8 +1,20 @@
 # Barnes–Hut implementation plan
 
-**Status:** wired (Karras LBVH + auto-switch ≥4096 bodies)  
+**Status:** wired (Karras LBVH, opt-in via `Use Barnes Hut` pin)  
 **Reference:** `cuda/reference/DynamicPar_NlogN/` (octree, dynamic parallelism — do not port DP verbatim)  
 **Current physics:** `kernels/nbody_kernels.cu` — tiled O(N²), BLOCK=256  
+
+### External references (no third-party BH library)
+
+| Project | Approach | Libraries |
+|---------|----------|-----------|
+| [Hsin-Hung/N-body-simulation](https://github.com/Hsin-Hung/N-body-simulation) | 2D quad-tree, mutex build | Custom CUDA only (+ OpenCV viz) |
+| [Patistar/Nbody-Barnes-Hut-CUDA](https://github.com/Patistar/Nbody-Barnes-Hut-CUDA) | Burtscher-style flat tree | Custom CUDA (from bneukom/gpu-nbody) |
+| NVIDIA SDK `nbody` / [3DGEP case study](https://www.3dgep.com/cuda-case-study-n-body-simulation/) | Tiled all-pairs | CUDA SDK sample |
+| [Burtscher & Pingali 2011](https://iss.oden.utexas.edu/Publications/Papers/burtscher11.pdf) | Flat arrays, warp cooperation | Custom CUDA |
+| [NVIDIA forum BH perf](https://forums.developer.nvidia.com/t/barnes-hut-cuda-simulation-performance/344140) | Karras LBVH + CUB sort; warp stack for traversal | CUB + custom kernels |
+
+None use an off-the-shelf Barnes–Hut package — all are hand-written CUDA kernels. Fast traversal needs Morton sort + warp-cooperative tree walk (forum post; Burtscher §6.3).
 
 ---
 
@@ -26,7 +38,7 @@ Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). 
 1. **Morton-ordered linear BVH** (Karras-style) or **flat octree array**
 2. GPU kernels: bounds → morton → sort → build tree → traverse per body
 3. Reuse existing `float4` pos/vel/acc buffers and `update` / `pack_positions` kernels
-4. Solver selects algorithm: `N ≤ 4096` → all-pairs, `N > 4096` → Barnes–Hut (threshold TBD)
+4. Solver selects algorithm via **`Use Barnes Hut`** pin (default off → all-pairs)
 
 ---
 

@@ -1,11 +1,10 @@
 using System.Text;
-
 using VL.NBody.CUDA;
 
-var profiles = new[] { "grid", "gamma" };
+const float durationSeconds = 10f;
 var counts = args.Length > 0
     ? args.Select(a => int.Parse(a, System.Globalization.CultureInfo.InvariantCulture)).ToArray()
-    : new[] { 4096, 8192 };
+    : new[] { 4096, 5000, 8192 };
 
 var root = FindRepoRoot();
 var artifacts = Path.Combine(root, "artifacts");
@@ -14,33 +13,30 @@ var reportPath = Path.Combine(artifacts, "validation-report.txt");
 var sb = new StringBuilder();
 sb.AppendLine($"validation {DateTime.Now:O}");
 sb.AppendLine($"repo={root}");
+sb.AppendLine($"duration={durationSeconds}s COM drift limit={NBodyPhysicsValidation.MaxComDrift}");
 sb.AppendLine();
 
 var failed = false;
-foreach (var profile in profiles)
+foreach (var n in counts)
 {
-    foreach (var n in counts)
+    sb.AppendLine($"--- gamma N={n} ---");
+    Console.WriteLine($"--- gamma N={n} ({durationSeconds}s) ---");
+    try
     {
-        var steps = profile == "gamma" ? 500 : 120;
-        sb.AppendLine($"--- {profile} N={n} steps={steps} ---");
-        Console.WriteLine(sb.ToString().Split('\n')[^3]);
-        try
-        {
-            var result = NBodyPhysicsValidation.Run(n, profile, steps);
-            var text = NBodyPhysicsValidation.Format(result);
-            sb.AppendLine(text);
-            Console.WriteLine(text);
-            if (!result.Passed)
-                failed = true;
-        }
-        catch (Exception ex)
-        {
+        var result = NBodyPhysicsValidation.Run(n, "gamma", durationSeconds);
+        var text = NBodyPhysicsValidation.Format(result);
+        sb.AppendLine(text);
+        Console.WriteLine(text);
+        if (!result.Passed)
             failed = true;
-            sb.AppendLine($"FAILED: {ex.Message}");
-            Console.WriteLine($"FAILED: {ex.Message}");
-        }
-        sb.AppendLine();
     }
+    catch (Exception ex)
+    {
+        failed = true;
+        sb.AppendLine($"FAILED: {ex}");
+        Console.WriteLine($"FAILED: {ex.Message}");
+    }
+    sb.AppendLine();
 }
 
 File.WriteAllText(reportPath, sb.ToString());

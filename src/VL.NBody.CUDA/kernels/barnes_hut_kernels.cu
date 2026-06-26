@@ -3,6 +3,7 @@
 
 #define BH_BLOCK 256
 
+#pragma pack(push, 4)
 struct BhNode
 {
     float com[3];
@@ -13,6 +14,7 @@ struct BhNode
     int right;
     int body; // leaf body index, -1 = internal
 };
+#pragma pack(pop)
 
 __device__ __forceinline__ float3 float4_xyz(float4 v) { return make_float3(v.x, v.y, v.z); }
 
@@ -82,6 +84,78 @@ extern "C" __global__ void bh_reduce_bounds(
     }
 }
 
+extern "C" __global__ void bh_finalize_bounds(
+    const float4* __restrict__ blockMin,
+    const float4* __restrict__ blockMax,
+    const int numBlocks,
+    float4* __restrict__ globalMin,
+    float4* __restrict__ globalMax)
+{
+    if (blockIdx.x != 0 || threadIdx.x != 0)
+        return;
+
+    float3 mn = make_float3(1e30f, 1e30f, 1e30f);
+    float3 mx = make_float3(-1e30f, -1e30f, -1e30f);
+    for (int b = 0; b < numBlocks; ++b)
+    {
+        const float3 bmn = float4_xyz(blockMin[b]);
+        const float3 bmx = float4_xyz(blockMax[b]);
+        mn.x = fminf(mn.x, bmn.x);
+        mn.y = fminf(mn.y, bmn.y);
+        mn.z = fminf(mn.z, bmn.z);
+        mx.x = fmaxf(mx.x, bmx.x);
+        mx.y = fmaxf(mx.y, bmx.y);
+        mx.z = fmaxf(mx.z, bmx.z);
+    }
+
+    const float pad = 1e-3f;
+    *globalMin = make_float4(mn.x - pad, mn.y - pad, mn.z - pad, 0.f);
+    *globalMax = make_float4(mx.x + pad, mx.y + pad, mx.z + pad, 0.f);
+}
+
+__device__ __forceinline__ float bh_node_extent(
+    const float cx, const float cy, const float cz, const BhNode& child)
+{
+    const float dx = child.com[0] - cx;
+    const float dy = child.com[1] - cy;
+    const float dz = child.com[2] - cz;
+    return sqrtf(dx * dx + dy * dy + dz * dz) + child.size;
+}
+
+extern "C" __global__ void bh_aggregate_nodes(
+    BhNode* __restrict__ nodes,
+    const int numBodies)
+{
+    if (blockIdx.x != 0 || threadIdx.x != 0)
+        return;
+
+    const int n = numBodies;
+    for (int i = n - 2; i >= 0; --i)
+    {
+        BhNode node = nodes[i];
+        if (node.body >= 0)
+            continue;
+
+        const BhNode left = nodes[node.left];
+        const BhNode right = nodes[node.right];
+        const float totalMass = left.mass + right.mass;
+        if (totalMass <= 0.f)
+            continue;
+
+        node.mass = totalMass;
+        node.com[0] = (left.com[0] * left.mass + right.com[0] * right.mass) / totalMass;
+        node.com[1] = (left.com[1] * left.mass + right.com[1] * right.mass) / totalMass;
+        node.com[2] = (left.com[2] * left.mass + right.com[2] * right.mass) / totalMass;
+        node.center[0] = node.com[0];
+        node.center[1] = node.com[1];
+        node.center[2] = node.com[2];
+        const float extL = bh_node_extent(node.com[0], node.com[1], node.com[2], left);
+        const float extR = bh_node_extent(node.com[0], node.com[1], node.com[2], right);
+        node.size = fmaxf(fmaxf(left.size, right.size) * 1.25f, fmaxf(extL, extR));
+        nodes[i] = node;
+    }
+}
+
 extern "C" __global__ void bh_morton_codes(
     const float4* __restrict__ pos,
     const int numBodies,
@@ -96,6 +170,31 @@ extern "C" __global__ void bh_morton_codes(
     const float3 p = float4_xyz(pos[i]);
     const float3 mn = make_float3(boundsMin.x, boundsMin.y, boundsMin.z);
     const float3 mx = make_float3(boundsMax.x, boundsMax.y, boundsMax.z);
+    const float3 ext = make_float3(mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
+
+    const float nx = (ext.x > 0.f) ? (p.x - mn.x) / ext.x : 0.5f;
+    const float ny = (ext.y > 0.f) ? (p.y - mn.y) / ext.y : 0.5f;
+    const float nz = (ext.z > 0.f) ? (p.z - mn.z) / ext.z : 0.5f;
+
+    codes[i] = morton3d(nx, ny, nz);
+}
+
+extern "C" __global__ void bh_morton_codes_dp(
+    const float4* __restrict__ pos,
+    const int numBodies,
+    const float4* __restrict__ boundsMin,
+    const float4* __restrict__ boundsMax,
+    unsigned int* __restrict__ codes)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= numBodies)
+        return;
+
+    const float4 bmin = *boundsMin;
+    const float4 bmax = *boundsMax;
+    const float3 p = float4_xyz(pos[i]);
+    const float3 mn = make_float3(bmin.x, bmin.y, bmin.z);
+    const float3 mx = make_float3(bmax.x, bmax.y, bmax.z);
     const float3 ext = make_float3(mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
 
     const float nx = (ext.x > 0.f) ? (p.x - mn.x) / ext.x : 0.5f;
@@ -124,6 +223,38 @@ extern "C" __global__ void bh_pad_sort(
         return;
     keys[i] = 0xFFFFFFFFu;
     values[i] = -1;
+}
+
+extern "C" __global__ void bh_radix_count(
+    const unsigned int* __restrict__ keys,
+    int* __restrict__ hist,
+    const int n,
+    const int shift)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n)
+        return;
+    atomicAdd(&hist[(keys[i] >> shift) & 0xFF], 1);
+}
+
+extern "C" __global__ void bh_radix_scatter(
+    const unsigned int* __restrict__ keysIn,
+    unsigned int* __restrict__ keysOut,
+    const int* __restrict__ valsIn,
+    int* __restrict__ valsOut,
+    int* __restrict__ offsets,
+    const int n,
+    const int shift)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n)
+        return;
+
+    const unsigned int k = keysIn[i];
+    const int bucket = (k >> shift) & 0xFF;
+    const int dst = atomicAdd(&offsets[bucket], 1);
+    keysOut[dst] = k;
+    valsOut[dst] = valsIn[i];
 }
 
 extern "C" __global__ void bh_bitonic_step(
@@ -163,6 +294,13 @@ __device__ __forceinline__ int delta_morton(const unsigned int* codes, const int
     return __clz(codes[i] ^ codes[j]);
 }
 
+__device__ __forceinline__ int clamp_index(const long long j, const int n)
+{
+    if (j < 0 || j >= n)
+        return -1;
+    return (int)j;
+}
+
 __device__ __forceinline__ int sign_int(const int a)
 {
     return (a > 0) - (a < 0);
@@ -173,14 +311,20 @@ __device__ __forceinline__ int2 determine_range(const unsigned int* codes, const
     const int d = sign_int(delta_morton(codes, idx, idx + 1, n) - delta_morton(codes, idx, idx - 1, n));
     const int delta_node = delta_morton(codes, idx, idx + d, n);
     int lmax = 2;
-    while (delta_morton(codes, idx, idx + lmax * d, n) > delta_node)
+    for (;;)
+    {
+        const int j = clamp_index((long long)idx + (long long)lmax * d, n);
+        if (j < 0 || delta_morton(codes, idx, j, n) <= delta_node)
+            break;
         lmax <<= 1;
+    }
 
     int l = 0;
     int t = lmax >> 1;
     while (t > 0)
     {
-        if (delta_morton(codes, idx, idx + (l + t) * d, n) > delta_node)
+        const int j = clamp_index((long long)idx + (long long)(l + t) * d, n);
+        if (j >= 0 && delta_morton(codes, idx, j, n) > delta_node)
             l += t;
         t >>= 1;
     }
@@ -208,26 +352,28 @@ __device__ __forceinline__ int find_split(const unsigned int* codes, const int n
     return split;
 }
 
-extern "C" __global__ void bh_build_links(
+extern "C" __global__ void bh_build_links_dp(
     const unsigned int* __restrict__ morton,
     const int* __restrict__ sortedBodies,
     const float4* __restrict__ pos,
     BhNode* __restrict__ nodes,
     const int numBodies,
-    const float4 boundsMin,
-    const float4 boundsMax)
+    const float4* __restrict__ boundsMin,
+    const float4* __restrict__ boundsMax)
 {
+    const float4 bmin = *boundsMin;
+    const float4 bmax = *boundsMax;
     const int n = numBodies;
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
 
-    const float3 mn = make_float3(boundsMin.x, boundsMin.y, boundsMin.z);
-    const float3 mx = make_float3(boundsMax.x, boundsMax.y, boundsMax.z);
+    const float3 mn = make_float3(bmin.x, bmin.y, bmin.z);
+    const float3 mx = make_float3(bmax.x, bmax.y, bmax.z);
     const float3 ext = make_float3(mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
     const float rootSize = 0.5f * fmaxf(fmaxf(ext.x, ext.y), ext.z);
 
     if (i < n)
     {
-        const int leafIdx = n - 1 + i;
+        const int leafIdx = n + i;
         const int body = sortedBodies[i];
         const float4 p = pos[body];
         BhNode leaf{};
@@ -249,8 +395,71 @@ extern "C" __global__ void bh_build_links(
         const int2 range = determine_range(morton, n, i);
         const int split = find_split(morton, n, range.x, range.y);
 
-        const int left = (split == range.x) ? (n - 1 + split) : split;
-        const int right = (split + 1 == range.y) ? (n - 1 + split + 1) : (split + 1);
+        int left = (split == range.x) ? (n + split) : split;
+        int right = (split + 1 == range.y) ? (n + split + 1) : (split + 1);
+        if (left == n - 1) left = n + n - 1;
+        if (right == n - 1) right = n + n - 1;
+
+        BhNode internal{};
+        internal.body = -1;
+        internal.left = left;
+        internal.right = right;
+        internal.mass = 0.f;
+        internal.size = 0.f;
+        internal.com[0] = internal.com[1] = internal.com[2] = 0.f;
+        internal.center[0] = 0.5f * (mn.x + mx.x);
+        internal.center[1] = 0.5f * (mn.y + mx.y);
+        internal.center[2] = 0.5f * (mn.z + mx.z);
+        nodes[i] = internal;
+    }
+}
+
+extern "C" __global__ void bh_build_links(
+    const unsigned int* __restrict__ morton,
+    const int* __restrict__ sortedBodies,
+    const float4* __restrict__ pos,
+    BhNode* __restrict__ nodes,
+    const int numBodies,
+    const float4 boundsMin,
+    const float4 boundsMax)
+{
+    const int n = numBodies;
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+
+    const float3 mn = make_float3(boundsMin.x, boundsMin.y, boundsMin.z);
+    const float3 mx = make_float3(boundsMax.x, boundsMax.y, boundsMax.z);
+    const float3 ext = make_float3(mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
+    const float rootSize = 0.5f * fmaxf(fmaxf(ext.x, ext.y), ext.z);
+
+    if (i < n)
+    {
+        const int leafIdx = n + i;
+        const int body = sortedBodies[i];
+        const float4 p = pos[body];
+        BhNode leaf{};
+        leaf.com[0] = p.x;
+        leaf.com[1] = p.y;
+        leaf.com[2] = p.z;
+        leaf.mass = p.w;
+        leaf.body = body;
+        leaf.left = leaf.right = -1;
+        leaf.center[0] = p.x;
+        leaf.center[1] = p.y;
+        leaf.center[2] = p.z;
+        leaf.size = fmaxf(rootSize / powf((float)n, 1.f / 3.f), 1e-3f);
+        nodes[leafIdx] = leaf;
+    }
+
+    if (i < n - 1)
+    {
+        const int2 range = determine_range(morton, n, i);
+        const int split = find_split(morton, n, range.x, range.y);
+
+        int left = (split == range.x) ? (n + split) : split;
+        int right = (split + 1 == range.y) ? (n + split + 1) : (split + 1);
+        // Internal index n-1 is the unused gap slot; morton position n-1 is leaf 2n-1.
+        if (left == n - 1) left = n + n - 1;
+        if (right == n - 1) right = n + n - 1;
 
         BhNode internal{};
         internal.body = -1;
@@ -294,33 +503,33 @@ extern "C" __global__ void bh_calculate_forces(
     while (sp > 0)
     {
         const int nodeIdx = stack[--sp];
-        if (nodeIdx < 0 || nodeIdx >= numNodes)
+        if (nodeIdx < 0 || nodeIdx >= numNodes || nodeIdx == numBodies - 1)
             continue;
 
         const BhNode n = nodes[nodeIdx];
-        if (n.mass <= 0.f)
-            continue;
 
         const float rx = n.com[0] - myp.x;
         const float ry = n.com[1] - myp.y;
         const float rz = n.com[2] - myp.z;
         const float distSq = rx * rx + ry * ry + rz * rz + softeningSq;
 
-        if (n.body >= 0)
-        {
-            if (n.body == i)
-                continue;
-        }
-        else
+        if (n.mass <= 0.f)
+            continue;
+
+        if (n.body < 0)
         {
             const float size = fmaxf(n.size, 1e-4f);
             const float sizeSq = size * size;
             if (sizeSq / distSq >= thetaSq)
             {
-                if (n.left >= 0 && sp < 128) stack[sp++] = n.left;
                 if (n.right >= 0 && sp < 128) stack[sp++] = n.right;
+                if (n.left >= 0 && sp < 128) stack[sp++] = n.left;
                 continue;
             }
+        }
+        else if (n.body == i)
+        {
+            continue;
         }
 
         const float invDist = rsqrtf(distSq);

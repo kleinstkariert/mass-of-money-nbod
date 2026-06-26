@@ -42,8 +42,13 @@ sealed unsafe class CudaNBodySolver : IDisposable
     string physicsPath = "all-pairs";
     string deviceName = "";
     bool forceAllPairsOnly;
+    bool useBarnesHut;
     Vector3 initialCentroid;
     Vector3 cornerDirection;
+    readonly GCHandle[] launchArgHandles = new GCHandle[16];
+    readonly nint[] launchArgPtrs = new nint[16];
+    readonly GCHandle[] launchIndHandles = new GCHandle[16];
+    readonly nint[] launchParamArray = new nint[16];
 
     public bool IsReady => ready;
     public string LastError => lastError;
@@ -54,6 +59,13 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public Stride.Graphics.Buffer? PositionsBuffer => renderBuffer?.StrideBuffer;
 
     public void ForceAllPairsOnly(bool enabled) => forceAllPairsOnly = enabled;
+
+    /// <summary>When true, use Barnes–Hut instead of all-pairs (manual toggle; no body-count auto-switch).</summary>
+    public bool UseBarnesHut
+    {
+        get => useBarnesHut;
+        set => useBarnesHut = value;
+    }
 
     public void ResetToInitialState()
     {
@@ -270,6 +282,20 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         UploadAll();
         UpdateInitialCentroid();
+
+        if (useBarnesHut)
+            EnsureBarnesHutCapacity();
+    }
+
+    /// <summary>Allocate Barnes–Hut GPU buffers for the current body count.</summary>
+    public void EnsureBarnesHutCapacity()
+    {
+        if (!ready || bodyCount == 0 || barnesHut == null)
+            return;
+
+        EnsureContext();
+        EnsureKernelsLoaded();
+        barnesHut.EnsureCapacity(bodyCount);
     }
 
     void UpdateInitialCentroid()
@@ -363,10 +389,22 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         CudaDriver.Check(CudaDriver.cuMemsetD8_v2(accDevice, 0, (ulong)(bodyCount * Float4Bytes)));
 
-        if (!forceAllPairsOnly && bodyCount >= BarnesHutSolver.MinBodies && barnesHut != null)
+        if (useBarnesHut && !forceAllPairsOnly && barnesHut != null)
         {
-            barnesHut.CalculateForces(posDevice, accDevice, bodyCount, gravity, softening, BarnesHutSolver.DefaultTheta);
-            physicsPath = "barnes-hut";
+            try
+            {
+                barnesHut.CalculateForces(posDevice, accDevice, bodyCount, gravity, softening, BarnesHutSolver.DefaultTheta);
+                physicsPath = "barnes-hut";
+            }
+            catch (Exception ex)
+            {
+                lastError = $"Barnes–Hut failed ({ex.Message}); using all-pairs.";
+                int n = bodyCount;
+                float grav = gravity;
+                float soft = softening;
+                Launch(forceKernel, blocks, threads, shared, posDevice, accDevice, n, grav, soft);
+                physicsPath = "all-pairs";
+            }
         }
         else
         {
@@ -557,24 +595,20 @@ sealed unsafe class CudaNBodySolver : IDisposable
         }
     }
 
-    static void Launch(nint kernel, uint gridX, uint blockX, uint sharedBytes, params object[] args)
+    void Launch(nint kernel, uint gridX, uint blockX, uint sharedBytes, params object[] args)
     {
-        var argHandles = new GCHandle[args.Length];
-        var argPtrs = new nint[args.Length];
-        var indHandles = new GCHandle[args.Length];
-        var paramArray = new nint[args.Length];
-
+        var n = args.Length;
         try
         {
-            for (var i = 0; i < args.Length; i++)
+            for (var i = 0; i < n; i++)
             {
-                argHandles[i] = GCHandle.Alloc(args[i], GCHandleType.Pinned);
-                argPtrs[i] = argHandles[i].AddrOfPinnedObject();
-                indHandles[i] = GCHandle.Alloc(argPtrs[i], GCHandleType.Pinned);
-                paramArray[i] = Marshal.ReadIntPtr(indHandles[i].AddrOfPinnedObject());
+                launchArgHandles[i] = GCHandle.Alloc(args[i], GCHandleType.Pinned);
+                launchArgPtrs[i] = launchArgHandles[i].AddrOfPinnedObject();
+                launchIndHandles[i] = GCHandle.Alloc(launchArgPtrs[i], GCHandleType.Pinned);
+                launchParamArray[i] = Marshal.ReadIntPtr(launchIndHandles[i].AddrOfPinnedObject());
             }
 
-            fixed (nint* kernelParams = paramArray)
+            fixed (nint* kernelParams = launchParamArray)
             {
                 CudaDriver.Check(CudaDriver.cuLaunchKernel(
                     kernel,
@@ -588,10 +622,11 @@ sealed unsafe class CudaNBodySolver : IDisposable
         }
         finally
         {
-            foreach (var h in indHandles)
-                if (h.IsAllocated) h.Free();
-            foreach (var h in argHandles)
-                if (h.IsAllocated) h.Free();
+            for (var i = 0; i < n; i++)
+            {
+                if (launchIndHandles[i].IsAllocated) launchIndHandles[i].Free();
+                if (launchArgHandles[i].IsAllocated) launchArgHandles[i].Free();
+            }
         }
     }
 

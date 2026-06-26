@@ -37,6 +37,7 @@ public sealed class NBodySimulation : IDisposable
         Spread<Vector3> impulses,
         float impulseStrength,
         bool debugReadback = false,
+        bool useBarnesHut = false,
         float softening = 2f)
     {
         positions = Spread.Create<Vector3>();
@@ -46,6 +47,9 @@ public sealed class NBodySimulation : IDisposable
         runtimeError = "";
         positionAverage = Vector3.Zero;
         cornerBias = 0f;
+
+        solver.UseBarnesHut = useBarnesHut;
+        solver.ForceAllPairsOnly(false);
 
         if (graphicsDevice == null)
         {
@@ -77,6 +81,9 @@ public sealed class NBodySimulation : IDisposable
 
             if (impulseStrength != 0f && impulses.Count > 0)
                 solver.ApplyImpulses(impulses, impulseStrength);
+
+            if (useBarnesHut)
+                solver.EnsureBarnesHutCapacity();
 
             solver.Step(deltaTime, gravity, timeScale, softening);
             solver.SyncRenderBuffer();
