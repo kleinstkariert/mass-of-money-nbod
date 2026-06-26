@@ -1,6 +1,6 @@
 # Barnes–Hut implementation plan
 
-**Status:** in progress (scaffold + kernels)  
+**Status:** wired (Karras LBVH + auto-switch ≥4096 bodies)  
 **Reference:** `cuda/reference/DynamicPar_NlogN/` (octree, dynamic parallelism — do not port DP verbatim)  
 **Current physics:** `kernels/nbody_kernels.cu` — tiled O(N²), BLOCK=256  
 
@@ -45,23 +45,25 @@ Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). 
 
 | File | Role |
 |------|------|
-| `kernels/barnes_hut_kernels.cu` | BH build + force kernels |
-| `kernels/nbody_kernels.cu` | All-pairs + update + pack (unchanged) |
-| `CudaNBodySolver.cs` | Kernel dispatch, BH buffers |
+| `kernels/barnes_hut_kernels.cu` | BH build + force kernels (Karras LBVH) |
+| `kernels/nbody_kernels.cu` | All-pairs + update + pack |
+| `BarnesHutSolver.cs` | Morton sort, tree build, BH force dispatch |
+| `CudaNBodySolver.cs` | Auto-switch by body count |
 | `scripts/build_nbody_ptx.ps1` | Build all `.cu` → cubin/ptx |
 
 ---
 
 ## Phases
 
-### Phase 1 (current)
+### Phase 1
 - [x] Plan doc
 - [x] `bh_reduce_bounds` — per-block AABB reduction
 - [x] `bh_morton_codes` — 30-bit morton per body
-- [x] `bh_calculate_forces` — stack traversal (needs built tree)
-- [ ] `bh_build_tree` — sort morton + construct `BhNode[]` on device
-- [ ] Solver switch by body count
-- [ ] Validate vs all-pairs on small N
+- [x] `bh_bitonic_step` + `bh_build_links` — sort morton + Karras LBVH
+- [x] `bh_calculate_forces` — stack traversal over binary tree
+- [x] Solver switch by body count (≥4096 → Barnes–Hut)
+- [x] Fix Karras `determine_range` / `find_split` (see error report)
+- [ ] User validation vs all-pairs in Gamma (2026-06-26 fix pending retest)
 
 ### Phase 2
 - Impulses + softening in BH path

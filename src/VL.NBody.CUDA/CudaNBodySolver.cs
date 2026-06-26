@@ -17,6 +17,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint updateKernel;
     nint impulseKernel;
     nint packKernel;
+    BarnesHutSolver? barnesHut;
     nint posDevice;
     nint velDevice;
     nint accDevice;
@@ -35,12 +36,14 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint boundD3d11Device;
     string lastError = "";
     string renderPath = "";
+    string physicsPath = "all-pairs";
     string deviceName = "";
 
     public bool IsReady => ready;
     public string LastError => lastError;
     public string DeviceName => deviceName;
     public string RenderPath => renderPath;
+    public string PhysicsPath => physicsPath;
     public int BodyCount => bodyCount;
     public Stride.Graphics.Buffer? PositionsBuffer => renderBuffer?.StrideBuffer;
 
@@ -111,6 +114,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out updateKernel, module, "update"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out impulseKernel, module, "apply_impulses"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out packKernel, module, "pack_positions"));
+        barnesHut = new BarnesHutSolver(module);
         kernelsLoaded = true;
         lastError = "";
     }
@@ -199,19 +203,30 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         CudaDriver.Check(CudaDriver.cuMemsetD8_v2(accDevice, 0, (ulong)(bodyCount * Float4Bytes)));
 
-        int n = bodyCount;
+        if (bodyCount >= BarnesHutSolver.MinBodies && barnesHut != null)
+        {
+            barnesHut.CalculateForces(posDevice, accDevice, bodyCount, gravity, softening, BarnesHutSolver.DefaultTheta);
+            physicsPath = "barnes-hut";
+        }
+        else
+        {
+            int n = bodyCount;
+            float grav = gravity;
+            float soft = softening;
+            nint dPos = posDevice;
+            nint dAcc = accDevice;
+
+            Launch(forceKernel, blocks, threads, shared,
+                dPos, dAcc, n, grav, soft);
+            physicsPath = "all-pairs";
+        }
+
+        int bodyN = bodyCount;
         float timeStep = dt;
-        float grav = gravity;
-        float soft = softening;
-        nint dPos = posDevice;
-        nint dAcc = accDevice;
-
-        Launch(forceKernel, blocks, threads, shared,
-            dPos, dAcc, n, grav, soft);
-
         nint dVel = velDevice;
+        nint dAcc2 = accDevice;
         Launch(updateKernel, blocks, threads, 0,
-            dPos, dVel, dAcc, n, timeStep);
+            posDevice, dVel, dAcc2, bodyN, timeStep);
     }
 
     public void ApplyImpulses(Spread<Vector3> impulses, float impulseStrength)
@@ -483,6 +498,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     public void Dispose()
     {
+        barnesHut?.Dispose();
+        barnesHut = null;
         FreeDevice();
         if (module != 0)
             CudaDriver.cuModuleUnload(module);

@@ -1,30 +1,41 @@
-// Barnes–Hut kernels (work in progress). Built with nbody_kernels.cu via build_nbody_ptx.ps1
+// Barnes–Hut kernels — binary Karras LBVH + force traversal.
 #include <cuda_runtime.h>
 
 #define BH_BLOCK 256
 
 struct BhNode
 {
-    float3 com;      // center of mass
+    float com[3];
     float mass;
-    float3 center;   // node geometric center
-    float size;      // half-width of cube
-    int child[8];    // -1 = no child
-    int body;        // leaf body index, -1 = internal
+    float center[3];
+    float size;
+    int left;
+    int right;
+    int body; // leaf body index, -1 = internal
 };
 
 __device__ __forceinline__ float3 float4_xyz(float4 v) { return make_float3(v.x, v.y, v.z); }
 
-__device__ __forceinline__ int octant_index(float3 p, float3 center)
+__device__ __forceinline__ unsigned int expand_bits(unsigned int v)
 {
-    int o = 0;
-    if (p.x >= center.x) o |= 1;
-    if (p.y >= center.y) o |= 2;
-    if (p.z >= center.z) o |= 4;
-    return o;
+    v = (v | (v << 16)) & 0x030000FFu;
+    v = (v | (v << 8)) & 0x0300F00Fu;
+    v = (v | (v << 4)) & 0x030C30C3u;
+    v = (v | (v << 2)) & 0x09249249u;
+    return v;
 }
 
-// Parallel reduction helper: per-block min/max, host merges blocks (phase 1).
+__device__ __forceinline__ unsigned int morton3d(float x, float y, float z)
+{
+    x = fminf(fmaxf(x, 0.f), 1.f);
+    y = fminf(fmaxf(y, 0.f), 1.f);
+    z = fminf(fmaxf(z, 0.f), 1.f);
+    const unsigned int ix = min(1023u, (unsigned int)(x * 1023.f));
+    const unsigned int iy = min(1023u, (unsigned int)(y * 1023.f));
+    const unsigned int iz = min(1023u, (unsigned int)(z * 1023.f));
+    return (expand_bits(ix) << 2) | (expand_bits(iy) << 1) | expand_bits(iz);
+}
+
 extern "C" __global__ void bh_reduce_bounds(
     const float4* __restrict__ pos,
     const int numBodies,
@@ -43,7 +54,8 @@ extern "C" __global__ void bh_reduce_bounds(
 
     smin[0][t] = smin[1][t] = smin[2][t] = (i < numBodies) ? p.x : 1e30f;
     smax[0][t] = smax[1][t] = smax[2][t] = (i < numBodies) ? p.x : -1e30f;
-    if (i < numBodies) {
+    if (i < numBodies)
+    {
         smin[1][t] = p.y; smax[1][t] = p.y;
         smin[2][t] = p.z; smax[2][t] = p.z;
     }
@@ -70,7 +82,6 @@ extern "C" __global__ void bh_reduce_bounds(
     }
 }
 
-// 10-bit per axis Morton code (30 bits) normalized to unit cube [0,1]^3
 extern "C" __global__ void bh_morton_codes(
     const float4* __restrict__ pos,
     const int numBodies,
@@ -87,25 +98,174 @@ extern "C" __global__ void bh_morton_codes(
     const float3 mx = make_float3(boundsMax.x, boundsMax.y, boundsMax.z);
     const float3 ext = make_float3(mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
 
-    float nx = (ext.x > 0.f) ? (p.x - mn.x) / ext.x : 0.5f;
-    float ny = (ext.y > 0.f) ? (p.y - mn.y) / ext.y : 0.5f;
-    float nz = (ext.z > 0.f) ? (p.z - mn.z) / ext.z : 0.5f;
+    const float nx = (ext.x > 0.f) ? (p.x - mn.x) / ext.x : 0.5f;
+    const float ny = (ext.y > 0.f) ? (p.y - mn.y) / ext.y : 0.5f;
+    const float nz = (ext.z > 0.f) ? (p.z - mn.z) / ext.z : 0.5f;
 
-    const unsigned int ix = min(1023u, (unsigned int)(nx * 1023.f));
-    const unsigned int iy = min(1023u, (unsigned int)(ny * 1023.f));
-    const unsigned int iz = min(1023u, (unsigned int)(nz * 1023.f));
-
-    unsigned int code = 0;
-    for (int b = 0; b < 10; b++)
-    {
-        code |= ((ix >> b) & 1u) << (3 * b + 0);
-        code |= ((iy >> b) & 1u) << (3 * b + 1);
-        code |= ((iz >> b) & 1u) << (3 * b + 2);
-    }
-    codes[i] = code;
+    codes[i] = morton3d(nx, ny, nz);
 }
 
-// Barnes–Hut force walk over flat tree (θ via opening angle squared).
+extern "C" __global__ void bh_init_indices(int* __restrict__ indices, const int numBodies)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= numBodies)
+        return;
+    indices[i] = i;
+}
+
+extern "C" __global__ void bh_pad_sort(
+    unsigned int* __restrict__ keys,
+    int* __restrict__ values,
+    const int numBodies,
+    const int sortN)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < numBodies || i >= sortN)
+        return;
+    keys[i] = 0xFFFFFFFFu;
+    values[i] = -1;
+}
+
+extern "C" __global__ void bh_bitonic_step(
+    unsigned int* __restrict__ keys,
+    int* __restrict__ values,
+    const int sortN,
+    const int k,
+    const int j)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= sortN)
+        return;
+
+    const int ixj = i ^ j;
+    if (ixj > i)
+    {
+        const bool ascending = ((i & k) == 0);
+        const unsigned int keyI = keys[i];
+        const unsigned int keyJ = keys[ixj];
+        const bool swap = ascending ? (keyI > keyJ) : (keyI < keyJ);
+        if (swap)
+        {
+            keys[i] = keyJ;
+            keys[ixj] = keyI;
+            const int valI = values[i];
+            const int valJ = values[ixj];
+            values[i] = valJ;
+            values[ixj] = valI;
+        }
+    }
+}
+
+__device__ __forceinline__ int delta_morton(const unsigned int* codes, const int i, const int j, const int n)
+{
+    if (j < 0 || j >= n)
+        return -1;
+    return __clz(codes[i] ^ codes[j]);
+}
+
+__device__ __forceinline__ int sign_int(const int a)
+{
+    return (a > 0) - (a < 0);
+}
+
+__device__ __forceinline__ int2 determine_range(const unsigned int* codes, const int n, const int idx)
+{
+    const int d = sign_int(delta_morton(codes, idx, idx + 1, n) - delta_morton(codes, idx, idx - 1, n));
+    const int delta_node = delta_morton(codes, idx, idx + d, n);
+    int lmax = 2;
+    while (delta_morton(codes, idx, idx + lmax * d, n) > delta_node)
+        lmax <<= 1;
+
+    int l = 0;
+    int t = lmax >> 1;
+    while (t > 0)
+    {
+        if (delta_morton(codes, idx, idx + (l + t) * d, n) > delta_node)
+            l += t;
+        t >>= 1;
+    }
+
+    const int j = idx + l * d;
+    return make_int2(min(idx, j), max(idx, j));
+}
+
+__device__ __forceinline__ int find_split(const unsigned int* codes, const int n, const int first, const int last)
+{
+    const int common_prefix = delta_morton(codes, first, last, n);
+    int split = first;
+    int step = last - first;
+    do
+    {
+        step = (step + 1) >> 1;
+        const int new_split = split + step;
+        if (new_split < last)
+        {
+            const int split_prefix = delta_morton(codes, first, new_split, n);
+            if (split_prefix > common_prefix)
+                split = new_split;
+        }
+    } while (step > 1);
+    return split;
+}
+
+extern "C" __global__ void bh_build_links(
+    const unsigned int* __restrict__ morton,
+    const int* __restrict__ sortedBodies,
+    const float4* __restrict__ pos,
+    BhNode* __restrict__ nodes,
+    const int numBodies,
+    const float4 boundsMin,
+    const float4 boundsMax)
+{
+    const int n = numBodies;
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+
+    const float3 mn = make_float3(boundsMin.x, boundsMin.y, boundsMin.z);
+    const float3 mx = make_float3(boundsMax.x, boundsMax.y, boundsMax.z);
+    const float3 ext = make_float3(mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
+    const float rootSize = 0.5f * fmaxf(fmaxf(ext.x, ext.y), ext.z);
+
+    if (i < n)
+    {
+        const int leafIdx = n - 1 + i;
+        const int body = sortedBodies[i];
+        const float4 p = pos[body];
+        BhNode leaf{};
+        leaf.com[0] = p.x;
+        leaf.com[1] = p.y;
+        leaf.com[2] = p.z;
+        leaf.mass = p.w;
+        leaf.body = body;
+        leaf.left = leaf.right = -1;
+        leaf.center[0] = p.x;
+        leaf.center[1] = p.y;
+        leaf.center[2] = p.z;
+        leaf.size = fmaxf(rootSize * 0.001f, 1e-4f);
+        nodes[leafIdx] = leaf;
+    }
+
+    if (i < n - 1)
+    {
+        const int2 range = determine_range(morton, n, i);
+        const int split = find_split(morton, n, range.x, range.y);
+
+        const int left = (split == range.x) ? (n - 1 + split) : split;
+        const int right = (split + 1 == range.y) ? (n - 1 + split + 1) : (split + 1);
+
+        BhNode internal{};
+        internal.body = -1;
+        internal.left = left;
+        internal.right = right;
+        internal.mass = 0.f;
+        internal.size = 0.f;
+        internal.com[0] = internal.com[1] = internal.com[2] = 0.f;
+        internal.center[0] = 0.5f * (mn.x + mx.x);
+        internal.center[1] = 0.5f * (mn.y + mx.y);
+        internal.center[2] = 0.5f * (mn.z + mx.z);
+        nodes[i] = internal;
+    }
+}
+
 extern "C" __global__ void bh_calculate_forces(
     const float4* __restrict__ pos,
     float4* __restrict__ acc,
@@ -127,7 +287,6 @@ extern "C" __global__ void bh_calculate_forces(
 
     float3 a = make_float3(0.f, 0.f, 0.f);
 
-    // Stack-based traversal from root (node 0)
     int stack[64];
     int sp = 0;
     stack[sp++] = 0;
@@ -142,29 +301,24 @@ extern "C" __global__ void bh_calculate_forces(
         if (n.mass <= 0.f)
             continue;
 
-        const float rx = n.com.x - myp.x;
-        const float ry = n.com.y - myp.y;
-        const float rz = n.com.z - myp.z;
+        const float rx = n.com[0] - myp.x;
+        const float ry = n.com[1] - myp.y;
+        const float rz = n.com[2] - myp.z;
         const float distSq = rx * rx + ry * ry + rz * rz + softeningSq;
 
-        const bool isLeaf = n.body >= 0;
-        const float sizeSq = n.size * n.size * 4.f; // (2*size)^2
-        const bool open = isLeaf || (sizeSq / distSq < thetaSq);
-
-        if (open)
+        if (n.body >= 0)
         {
-            if (isLeaf)
+            if (n.body == i)
+                continue;
+        }
+        else
+        {
+            const float size = fmaxf(n.size, 1e-4f);
+            const float sizeSq = size * size;
+            if (sizeSq / distSq >= thetaSq)
             {
-                if (n.body == i)
-                    continue;
-            }
-            else
-            {
-                for (int c = 0; c < 8; c++)
-                {
-                    if (n.child[c] >= 0 && sp < 64)
-                        stack[sp++] = n.child[c];
-                }
+                if (n.left >= 0 && sp < 64) stack[sp++] = n.left;
+                if (n.right >= 0 && sp < 64) stack[sp++] = n.right;
                 continue;
             }
         }

@@ -54,7 +54,9 @@ public sealed class NBodySimulation : IDisposable
         solver.EnsureInitialized();
 
         isGpuReady = solver.IsReady;
-        deviceInfo = solver.DeviceName;
+        deviceInfo = string.IsNullOrEmpty(solver.DeviceName)
+            ? solver.PhysicsPath
+            : $"{solver.DeviceName} | {solver.PhysicsPath}";
         initError = solver.LastError;
 
         if (!isGpuReady)
