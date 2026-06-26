@@ -1,8 +1,8 @@
 # Barnes–Hut: corner collapse / asymmetric gravity
 
 **Date:** 2026-06-26  
-**Status:** fixed (pending Gamma retest)  
-**Last broken commit:** Barnes–Hut wired without Karras validation  
+**Status:** fixed — MAC node sizing + Morton tie-break; run `scripts\validate_physics.ps1`  
+**Commits:** `10fa514` (Karras range fix), *pending* (Morton tie-break + CPU sort)  
 **Screenshots:** `assets/c__Users_sebas_AppData_Roaming_Cursor_User_workspaceStorage_empty-window_images_image-107a7d82-fede-4556-b093-8aba701e1f9b.png`, `image-97b3d2f1-69a9-4bbd-b455-9ffe644f0feb.png`
 
 ---
@@ -19,23 +19,27 @@
 
 ---
 
-## Root cause
+## Root cause (two bugs)
 
-**Broken Karras LBVH tree construction** in `kernels/barnes_hut_kernels.cu`:
+### 1. Wrong Karras `determine_range` (fixed in `10fa514`)
 
-1. **`determine_range`** used wrong `delta_node`:
-   - Wrong: `delta_node = (dd > 0) ? delta_max : delta_min`
-   - Correct (Karras 2012 / NVIDIA LBVH): `delta_node = delta(idx, idx + d)` where `d = sign(delta(i,i+1) - delta(i,i-1))`
+Malformed LBVH child links → wrong internal COM.
 
-2. **`find_split`** passed `last + 1` as array bound instead of `numBodies`, and used a non-standard binary search variant.
+### 2. Duplicate Morton codes on grid datasets (fixed 2026-06-26)
 
-Malformed tree → wrong child links → incorrect internal COM/mass during CPU aggregation → asymmetric multipole forces pulling toward bbox corner / tree artifact.
+Mass of Money spreads are often **regular grids**. Many bodies share identical 30-bit Morton codes. Karras LCP tree construction **requires unique sorted keys**; duplicates break `determine_range` / `find_split` → asymmetric forces → **corner collapse** for N ≥ 4096.
 
-Secondary issues worsening MAC behavior:
+GPU bitonic sort did not add index tie-breaking.
 
-- Internal nodes initialized with `size = rootSize` (entire scene extent) before aggregation
-- Aggregation used `size = max(child) * 2` (exponential growth)
-- Force kernel used `size * 2` again in opening criterion
+**Fix:** CPU sort of `(morton, bodyIndex)` pairs after `bh_morton_codes`, then upload sorted keys + permutation to GPU before `bh_build_links`.
+
+### 3. MAC opening criterion / node `size` (fixed 2026-06-26)
+
+Premature multipole approximation (internal `size` too small) pulled bodies toward wrong COM → corner collapse while all-pairs contracted correctly.
+
+**Fix:** leaf `size` from mean cell spacing; internal `size` = max(child sizes) × 1.25 and COM extent; θ = 0.5.
+
+Automated check: `scripts\validate_physics.ps1` — `gamma` profile matches patch RandomSpread (box 10, seed 5, gravity 3, time scale 3).
 
 ---
 

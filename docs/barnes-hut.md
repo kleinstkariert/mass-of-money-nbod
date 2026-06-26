@@ -47,7 +47,9 @@ Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). 
 |------|------|
 | `kernels/barnes_hut_kernels.cu` | BH build + force kernels (Karras LBVH) |
 | `kernels/nbody_kernels.cu` | All-pairs + update + pack |
-| `BarnesHutSolver.cs` | Morton sort, tree build, BH force dispatch |
+| `BarnesHutSolver.cs` | Morton sort (CPU tie-break), tree build, BH dispatch |
+| `NBodyPhysicsValidation.cs` | Headless BH vs all-pairs test API |
+| `scripts/validate_physics.ps1` | Automated regression (no Gamma) |
 | `CudaNBodySolver.cs` | Auto-switch by body count |
 | `scripts/build_nbody_ptx.ps1` | Build all `.cu` → cubin/ptx |
 
@@ -63,7 +65,9 @@ Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). 
 - [x] `bh_calculate_forces` — stack traversal over binary tree
 - [x] Solver switch by body count (≥4096 → Barnes–Hut)
 - [x] Fix Karras `determine_range` / `find_split` (see error report)
-- [ ] User validation vs all-pairs in Gamma (2026-06-26 fix pending retest)
+- [x] Morton tie-break via CPU sort (grid datasets)
+- [x] Automated validation `scripts/validate_physics.ps1`
+- [ ] User Gamma retest @ 50k + patch Average centroid
 
 ### Phase 2
 - Impulses + softening in BH path

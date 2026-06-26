@@ -28,6 +28,7 @@ Rules and conventions for Cursor agents working on this repo with the project ow
 ## Git & commits
 
 - **Only commit when user asks** (or session explicitly says "commit and push").
+- **On commit:** update `docs/agent-handoff.md` + append phase to `docs/session-review-2026-06.md` (or current month file).
 - Never force-push `master`.
 - Commit message: why, not just what.
 - `lib/*.dll` is gitignored — user rebuilds locally.
@@ -48,9 +49,19 @@ Rules and conventions for Cursor agents working on this repo with the project ow
 | Change | Required before "done" |
 |--------|------------------------|
 | New kernel / solver path | PTX + DLL build succeeds |
-| Barnes–Hut | Compare vs all-pairs at N=1024–8192; user Gamma visual check |
+| Barnes–Hut | Run `scripts\validate_physics.ps1` (grid N≥4096); then Gamma visual |
 | Render path | Fuse shows non-zero positions; `Init Error` empty |
 | Performance claim | User fps or documented benchmark |
+
+**Automated physics test (no Gamma):**
+
+```powershell
+scripts\validate_physics.ps1 4096 8192 16384
+```
+
+Exit 0 = BH trajectory matches all-pairs on grid datasets (120 steps). Per-body accel error is high (θ approximation) — compare **centroid delta**, not maxRelErr.
+
+**Gamma patch:** `gamma/tests/GPU_StrideFuseTest.vl` has `Average` on readback positions — if centroid drifts toward a corner under `barnes-hut`, physics is still wrong. Agents **must not edit the patch** unless asked; cannot read IOBox values without running Gamma.
 
 ---
 
@@ -73,7 +84,16 @@ When fixing non-trivial bugs:
 
 ---
 
-## Suggested Cursor skills to create
+## Suggested Cursor skills (general — any project call)
+
+| Skill | Trigger | Behavior |
+|-------|---------|----------|
+| **commit-handoff** | User asks to commit | `git status`/`diff`/`log` → commit → update `agent-handoff.md` + session review |
+| **gamma-patch-readonly** | Any Gamma work | Never edit `*.vl` unless user explicitly asks |
+| **cuda-rebuild** | After `.cu` / solver change | Run `build_nbody_ptx.ps1` + `dotnet build -c Release`; remind quit Gamma |
+| **physics-validate** | Barnes–Hut or solver changes | Run `scripts\validate_physics.ps1` before declaring done |
+
+## Suggested Cursor skills (this project)
 
 ### 1. `mass-of-money-nbod` (project skill)
 

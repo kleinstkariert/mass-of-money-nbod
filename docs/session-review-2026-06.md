@@ -16,7 +16,8 @@ Review of agent–user interaction across the project arc. For improving future 
 | 4. Fuse render path | Mid–late Jun | Positions buffer, D3D11 interop, SetData fallback | ✅ Render works via CommandList upload |
 | 5. Performance baseline | Late Jun | 50k ~60 fps, 100k ~30 fps (O(N²)) | ✅ Documented |
 | 6. Barnes–Hut | Late Jun | Karras scaffold + auto-switch | ❌ Shipped without validation → corner collapse |
-| 7. BH fix | 2026-06-26 | Karras `determine_range` fix | 🔧 Built; awaiting user Gamma retest |
+| 7. BH fix | 2026-06-26 | Karras `determine_range` fix | ⚠️ Partial — corner collapse remained |
+| 8. BH fix #2 | 2026-06-26 | Morton tie-break + `validate_physics.ps1` | ✅ Automated grid test passes N=4096–16384 |
 
 *Exact timestamps per message are in the JSONL transcript; user_info dates span Jun 2026.*
 
@@ -31,7 +32,7 @@ Review of agent–user interaction across the project arc. For improving future 
 | Build pipeline | **Good** | `build_nbody_ptx.ps1` + dotnet Release |
 | D3D11 interop | **Partial** | Registers; map fails → silent fallback OK |
 | Fuse wiring | **Good** (after docs) | Single link to BufferIn; no ReadBack fan-out |
-| Barnes–Hut | **Failed → fixed** | Tree bug; no pre-ship validation |
+| Barnes–Hut | **Fixed (automated)** | Grid datasets: duplicate Morton codes broke Karras; CPU sort tie-break |
 | Documentation | **Improving** | gamma-integration, error-reports, agent-handoff |
 | Git hygiene | **Good** | User-driven commits; agent asked before push early on |
 

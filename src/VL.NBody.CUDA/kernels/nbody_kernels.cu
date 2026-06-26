@@ -97,4 +97,39 @@ extern "C" __global__ void pack_positions(
     dst[o + 2] = p.z;
 }
 
+extern "C" __global__ void reduce_centroid(
+    const float4* __restrict__ pos,
+    const int numBodies,
+    float4* __restrict__ blockSum)
+{
+    __shared__ float4 shSum[256];
+    const int tid = threadIdx.x;
+    const int i = blockIdx.x * blockDim.x + tid;
+
+    float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
+    if (i < numBodies)
+    {
+        const float4 p = pos[i];
+        const float m = p.w;
+        v = make_float4(p.x * m, p.y * m, p.z * m, m);
+    }
+    shSum[tid] = v;
+    __syncthreads();
+
+    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1)
+    {
+        if (tid < stride)
+        {
+            shSum[tid].x += shSum[tid + stride].x;
+            shSum[tid].y += shSum[tid + stride].y;
+            shSum[tid].z += shSum[tid + stride].z;
+            shSum[tid].w += shSum[tid + stride].w;
+        }
+        __syncthreads();
+    }
+
+    if (tid == 0)
+        blockSum[blockIdx.x] = shSum[0];
+}
+
 #include "barnes_hut_kernels.cu"

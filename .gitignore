@@ -18,6 +18,7 @@ lib/*.xml
 !src/VL.NBody.CUDA/kernels/nbody_kernels.ptx
 
 # VL dev artifacts
+artifacts/
 src/VL.NBody.CUDA/_ref_cuda/
 src/VL.NBody.CUDA/_ref_cudacli/
 

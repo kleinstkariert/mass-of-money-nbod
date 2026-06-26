@@ -240,7 +240,7 @@ extern "C" __global__ void bh_build_links(
         leaf.center[0] = p.x;
         leaf.center[1] = p.y;
         leaf.center[2] = p.z;
-        leaf.size = fmaxf(rootSize * 0.001f, 1e-4f);
+        leaf.size = fmaxf(rootSize / powf((float)n, 1.f / 3.f), 1e-3f);
         nodes[leafIdx] = leaf;
     }
 
@@ -287,7 +287,7 @@ extern "C" __global__ void bh_calculate_forces(
 
     float3 a = make_float3(0.f, 0.f, 0.f);
 
-    int stack[64];
+    int stack[128];
     int sp = 0;
     stack[sp++] = 0;
 
@@ -317,8 +317,8 @@ extern "C" __global__ void bh_calculate_forces(
             const float sizeSq = size * size;
             if (sizeSq / distSq >= thetaSq)
             {
-                if (n.left >= 0 && sp < 64) stack[sp++] = n.left;
-                if (n.right >= 0 && sp < 64) stack[sp++] = n.right;
+                if (n.left >= 0 && sp < 128) stack[sp++] = n.left;
+                if (n.right >= 0 && sp < 128) stack[sp++] = n.right;
                 continue;
             }
         }

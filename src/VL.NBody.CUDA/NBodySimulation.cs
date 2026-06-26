@@ -24,6 +24,8 @@ public sealed class NBodySimulation : IDisposable
         out Stride.Graphics.Buffer? positionsBuffer,
         out string initError,
         out string deviceInfo,
+        out Vector3 positionAverage,
+        out float cornerBias,
         GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
@@ -42,6 +44,8 @@ public sealed class NBodySimulation : IDisposable
         bodyCount = solver.BodyCount;
         deviceInfo = "";
         runtimeError = "";
+        positionAverage = Vector3.Zero;
+        cornerBias = 0f;
 
         if (graphicsDevice == null)
         {
@@ -77,6 +81,9 @@ public sealed class NBodySimulation : IDisposable
             solver.Step(deltaTime, gravity, timeScale, softening);
             solver.SyncRenderBuffer();
             positionsBuffer = solver.PositionsBuffer;
+            positionAverage = solver.ComputeMassCentroid();
+            cornerBias = Vector3.Dot(positionAverage - solver.InitialCentroid, solver.CornerDirection);
+            MaybeAppendPhysicsTrace(bodyCount, positionAverage, cornerBias, deviceInfo);
             if (debugReadback)
                 positions = solver.DownloadPositions();
             bodyCount = solver.BodyCount;
@@ -90,6 +97,15 @@ public sealed class NBodySimulation : IDisposable
             if (debugReadback && positions.Count == 0)
                 positions = solver.DownloadPositionsFromHost();
         }
+    }
+
+    static void MaybeAppendPhysicsTrace(int bodyCount, Vector3 average, float bias, string deviceInfo)
+    {
+        var path = Environment.GetEnvironmentVariable("NBODY_TRACE_PATH");
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        var line = $"{DateTime.Now:O}\t{bodyCount}\t{average.X:F4}\t{average.Y:F4}\t{average.Z:F4}\t{bias:F4}\t{deviceInfo}{Environment.NewLine}";
+        File.AppendAllText(path, line);
     }
 
     static string CombineErrors(string init, string runtime)

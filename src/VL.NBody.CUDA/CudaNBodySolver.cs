@@ -17,12 +17,15 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint updateKernel;
     nint impulseKernel;
     nint packKernel;
+    nint centroidKernel;
     BarnesHutSolver? barnesHut;
     nint posDevice;
     nint velDevice;
     nint accDevice;
     nint impulseDevice;
     nint renderPackDevice;
+    nint centroidPartial;
+    int centroidBlocks;
     CudaInteropRenderBuffer? renderBuffer;
     GraphicsDevice? renderDevice;
     int bodyCount;
@@ -38,6 +41,9 @@ sealed unsafe class CudaNBodySolver : IDisposable
     string renderPath = "";
     string physicsPath = "all-pairs";
     string deviceName = "";
+    bool forceAllPairsOnly;
+    Vector3 initialCentroid;
+    Vector3 cornerDirection;
 
     public bool IsReady => ready;
     public string LastError => lastError;
@@ -46,6 +52,86 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public string PhysicsPath => physicsPath;
     public int BodyCount => bodyCount;
     public Stride.Graphics.Buffer? PositionsBuffer => renderBuffer?.StrideBuffer;
+
+    public void ForceAllPairsOnly(bool enabled) => forceAllPairsOnly = enabled;
+
+    public void ResetToInitialState()
+    {
+        if (!ready || bodyCount == 0)
+            return;
+        EnsureContext();
+        UploadAll();
+    }
+
+    public readonly struct ForceCompareResult
+    {
+        public float MaxRelativeError { get; init; }
+        public float MeanRelativeError { get; init; }
+    }
+
+    public ForceCompareResult CompareForceKernels(float gravity, float softening)
+    {
+        if (!ready || bodyCount == 0)
+            throw new InvalidOperationException("Solver not ready.");
+
+        EnsureContext();
+        EnsureKernelsLoaded();
+
+        nint accPairs = 0;
+        nint accBh = 0;
+        try
+        {
+            CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out accPairs, (ulong)(bodyCount * Float4Bytes)));
+            CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out accBh, (ulong)(bodyCount * Float4Bytes)));
+
+            var blocks = (uint)((bodyCount + BlockSize - 1) / BlockSize);
+            var threads = (uint)BlockSize;
+            var shared = (uint)(BlockSize * Float4Bytes);
+
+            int n = bodyCount;
+            float grav = gravity;
+            float soft = softening;
+
+            CudaDriver.Check(CudaDriver.cuMemsetD8_v2(accPairs, 0, (ulong)(bodyCount * Float4Bytes)));
+            Launch(forceKernel, blocks, threads, shared, posDevice, accPairs, n, grav, soft);
+
+            barnesHut!.CalculateForces(posDevice, accBh, bodyCount, gravity, softening, BarnesHutSolver.DefaultTheta);
+
+            var pairs = new float4[bodyCount];
+            var bh = new float4[bodyCount];
+            fixed (float4* pPairs = pairs)
+            fixed (float4* pBh = bh)
+            {
+                CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2((nint)pPairs, accPairs, (ulong)(bodyCount * Float4Bytes)));
+                CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2((nint)pBh, accBh, (ulong)(bodyCount * Float4Bytes)));
+            }
+
+            var maxRel = 0f;
+            var sumRel = 0f;
+            for (var i = 0; i < bodyCount; i++)
+            {
+                var refLen = MathF.Sqrt(pairs[i].x * pairs[i].x + pairs[i].y * pairs[i].y + pairs[i].z * pairs[i].z);
+                var dx = bh[i].x - pairs[i].x;
+                var dy = bh[i].y - pairs[i].y;
+                var dz = bh[i].z - pairs[i].z;
+                var err = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+                var rel = err / MathF.Max(refLen, 1e-6f);
+                maxRel = MathF.Max(maxRel, rel);
+                sumRel += rel;
+            }
+
+            return new ForceCompareResult
+            {
+                MaxRelativeError = maxRel,
+                MeanRelativeError = sumRel / bodyCount
+            };
+        }
+        finally
+        {
+            if (accPairs != 0) CudaDriver.cuMemFree_v2(accPairs);
+            if (accBh != 0) CudaDriver.cuMemFree_v2(accBh);
+        }
+    }
 
     public void BindRenderDevice(GraphicsDevice device)
     {
@@ -114,6 +200,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out updateKernel, module, "update"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out impulseKernel, module, "apply_impulses"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out packKernel, module, "pack_positions"));
+        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out centroidKernel, module, "reduce_centroid"));
         barnesHut = new BarnesHutSolver(module);
         kernelsLoaded = true;
         lastError = "";
@@ -182,6 +269,79 @@ sealed unsafe class CudaNBodySolver : IDisposable
         }
 
         UploadAll();
+        UpdateInitialCentroid();
+    }
+
+    void UpdateInitialCentroid()
+    {
+        initialCentroid = ComputeMassCentroid();
+        cornerDirection = ComputeCornerDirection();
+    }
+
+    Vector3 ComputeCornerDirection()
+    {
+        if (bodyCount <= 0)
+            return Vector3.Zero;
+        var min = new Vector3(hostPos[0].x, hostPos[0].y, hostPos[0].z);
+        var max = min;
+        for (var i = 1; i < bodyCount; i++)
+        {
+            var p = new Vector3(hostPos[i].x, hostPos[i].y, hostPos[i].z);
+            min = Vector3.Min(min, p);
+            max = Vector3.Max(max, p);
+        }
+        var toMin = min - initialCentroid;
+        var toMax = max - initialCentroid;
+        var dir = toMin.LengthSquared() >= toMax.LengthSquared() ? toMin : toMax;
+        return dir.LengthSquared() > 1e-12f ? Vector3.Normalize(dir) : Vector3.Zero;
+    }
+
+    public Vector3 InitialCentroid => initialCentroid;
+    public Vector3 CornerDirection => cornerDirection;
+
+    public Vector3 ComputeMassCentroid()
+    {
+        if (!ready || bodyCount == 0 || posDevice == 0)
+            return Vector3.Zero;
+
+        EnsureContext();
+        EnsureKernelsLoaded();
+        EnsureCentroidBuffer();
+
+        var blocks = (uint)centroidBlocks;
+        var threads = (uint)BlockSize;
+        int n = bodyCount;
+        Launch(centroidKernel, blocks, threads, 0, posDevice, n, centroidPartial);
+
+        var partial = new float4[centroidBlocks];
+        fixed (float4* p = partial)
+        {
+            CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                (nint)p, centroidPartial, (ulong)(centroidBlocks * 16)));
+        }
+
+        var sum = new Vector3(0, 0, 0);
+        var totalMass = 0f;
+        for (var i = 0; i < centroidBlocks; i++)
+        {
+            sum.X += partial[i].x;
+            sum.Y += partial[i].y;
+            sum.Z += partial[i].z;
+            totalMass += partial[i].w;
+        }
+
+        return totalMass > 0f ? sum / totalMass : Vector3.Zero;
+    }
+
+    void EnsureCentroidBuffer()
+    {
+        var blocks = (bodyCount + BlockSize - 1) / BlockSize;
+        if (centroidPartial != 0 && centroidBlocks == blocks)
+            return;
+        if (centroidPartial != 0)
+            CudaDriver.cuMemFree_v2(centroidPartial);
+        centroidBlocks = blocks;
+        CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out centroidPartial, (ulong)(blocks * 16)));
     }
 
     public void Step(float deltaTime, float gravity, float timeScale, float softening = 2f)
@@ -203,7 +363,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         CudaDriver.Check(CudaDriver.cuMemsetD8_v2(accDevice, 0, (ulong)(bodyCount * Float4Bytes)));
 
-        if (bodyCount >= BarnesHutSolver.MinBodies && barnesHut != null)
+        if (!forceAllPairsOnly && bodyCount >= BarnesHutSolver.MinBodies && barnesHut != null)
         {
             barnesHut.CalculateForces(posDevice, accDevice, bodyCount, gravity, softening, BarnesHutSolver.DefaultTheta);
             physicsPath = "barnes-hut";
@@ -486,11 +646,13 @@ sealed unsafe class CudaNBodySolver : IDisposable
         renderBuffer = null;
 
         if (renderPackDevice != 0) CudaDriver.cuMemFree_v2(renderPackDevice);
+        if (centroidPartial != 0) CudaDriver.cuMemFree_v2(centroidPartial);
         if (posDevice != 0) CudaDriver.cuMemFree_v2(posDevice);
         if (velDevice != 0) CudaDriver.cuMemFree_v2(velDevice);
         if (accDevice != 0) CudaDriver.cuMemFree_v2(accDevice);
         if (impulseDevice != 0) CudaDriver.cuMemFree_v2(impulseDevice);
-        posDevice = velDevice = accDevice = impulseDevice = renderPackDevice = 0;
+        posDevice = velDevice = accDevice = impulseDevice = renderPackDevice = centroidPartial = 0;
+        centroidBlocks = 0;
         bodyCount = 0;
     }
 

@@ -1,6 +1,6 @@
 # Agent handoff — GPU N-body / Gamma integration
 
-**Last updated:** 2026-06-24  
+**Last updated:** 2026-06-26  
 **Branch:** `master`  
 **Test patch:** `gamma/tests/GPU_StrideFuseTest.vl`  
 **User GPU:** RTX 4080 Laptop, CUDA 13.3, driver 610.62
@@ -25,6 +25,14 @@ dotnet build src\VL.NBody.CUDA\VL.NBody.CUDA.csproj -c Release
 ```
 
 Quit Gamma before rebuild.
+
+## Barnes–Hut (≥4096 bodies)
+
+- Auto-switch at N≥4096; `Device Info` shows `barnes-hut`
+- Fixes: Karras range, Morton tie-break (CPU sort), MAC node sizing (see error report)
+- **Regression:** `scripts\validate_physics.ps1` (grid + gamma profiles)
+- New pins: `Position Average`, `Corner Bias` (optional; no patch edit required)
+- Trace file: env `NBODY_TRACE_PATH=...\trace.tsv`
 
 ---
 

@@ -6,7 +6,7 @@ namespace VL.NBody.CUDA;
 sealed unsafe class BarnesHutSolver : IDisposable
 {
     public const int MinBodies = 4096;
-    public const float DefaultTheta = 0.75f;
+    public const float DefaultTheta = 0.5f;
 
     const int BlockSize = 256;
 
@@ -14,8 +14,6 @@ sealed unsafe class BarnesHutSolver : IDisposable
     nint reduceKernel;
     nint mortonKernel;
     nint initIndicesKernel;
-    nint padSortKernel;
-    nint bitonicKernel;
     nint buildLinksKernel;
     nint forceKernel;
 
@@ -26,13 +24,14 @@ sealed unsafe class BarnesHutSolver : IDisposable
     nint nodesDevice;
 
     int capacity;
-    int sortCapacity;
     int nodeCapacity;
     int numBlocks;
 
     float4 hostBoundsMin;
     float4 hostBoundsMax;
     BhNode[] hostNodeScratch = [];
+    uint[] hostMorton = [];
+    int[] hostIndices = [];
 
     public BarnesHutSolver(nint cudaModule) => module = cudaModule;
 
@@ -44,8 +43,6 @@ sealed unsafe class BarnesHutSolver : IDisposable
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out reduceKernel, module, "bh_reduce_bounds"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out mortonKernel, module, "bh_morton_codes"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out initIndicesKernel, module, "bh_init_indices"));
-        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out padSortKernel, module, "bh_pad_sort"));
-        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out bitonicKernel, module, "bh_bitonic_step"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out buildLinksKernel, module, "bh_build_links"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out forceKernel, module, "bh_calculate_forces"));
     }
@@ -57,18 +54,21 @@ sealed unsafe class BarnesHutSolver : IDisposable
 
         FreeBuffers();
         capacity = bodyCount;
-        sortCapacity = NextPowerOfTwo(bodyCount);
         nodeCapacity = bodyCount * 2 - 1;
         numBlocks = (bodyCount + BlockSize - 1) / BlockSize;
 
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out blockMin, (ulong)(numBlocks * 16)));
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out blockMax, (ulong)(numBlocks * 16)));
-        CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out mortonCodes, (ulong)(sortCapacity * sizeof(uint))));
-        CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out sortedIndices, (ulong)(sortCapacity * sizeof(int))));
+        CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out mortonCodes, (ulong)(bodyCount * sizeof(uint))));
+        CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out sortedIndices, (ulong)(bodyCount * sizeof(int))));
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out nodesDevice, (ulong)(nodeCapacity * sizeof(BhNode))));
 
         if (hostNodeScratch.Length < nodeCapacity)
             hostNodeScratch = new BhNode[nodeCapacity];
+        if (hostMorton.Length < bodyCount)
+            hostMorton = new uint[bodyCount];
+        if (hostIndices.Length < bodyCount)
+            hostIndices = new int[bodyCount];
     }
 
     public void CalculateForces(
@@ -95,20 +95,64 @@ sealed unsafe class BarnesHutSolver : IDisposable
             posDevice, bodyCount, hostBoundsMin, hostBoundsMax, mortonCodes);
         Launch(initIndicesKernel, blocks, threads, 0, sortedIndices, bodyCount);
 
-        if (sortCapacity > bodyCount)
-            Launch(padSortKernel, (uint)((sortCapacity + BlockSize - 1) / BlockSize), threads, 0,
-                mortonCodes, sortedIndices, bodyCount, sortCapacity);
-
-        BitonicSort(sortCapacity);
+        SortMortonOnHost(bodyCount);
 
         Launch(buildLinksKernel, blocks, threads, 0,
             mortonCodes, sortedIndices, posDevice, nodesDevice, bodyCount,
             hostBoundsMin, hostBoundsMax);
 
         AggregateInternalNodes(bodyCount);
+        ValidateTree(bodyCount);
 
         Launch(forceKernel, blocks, threads, 0,
             posDevice, accDevice, nodesDevice, bodyCount, numNodes, gravity, softening, theta);
+    }
+
+    /// <summary>
+    /// Sort morton keys on CPU with body-index tie-break.
+    /// Grid datasets produce duplicate morton codes; Karras LCP breaks without unique keys.
+    /// </summary>
+    void SortMortonOnHost(int bodyCount)
+    {
+        fixed (uint* mortonPtr = hostMorton)
+        fixed (int* indexPtr = hostIndices)
+        {
+            CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                (nint)mortonPtr, mortonCodes, (ulong)(bodyCount * sizeof(uint))));
+            CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                (nint)indexPtr, sortedIndices, (ulong)(bodyCount * sizeof(int))));
+        }
+
+        var order = new int[bodyCount];
+        for (var i = 0; i < bodyCount; i++)
+            order[i] = i;
+
+        Array.Sort(order, (a, b) =>
+        {
+            var mc = hostMorton[a].CompareTo(hostMorton[b]);
+            return mc != 0 ? mc : hostIndices[a].CompareTo(hostIndices[b]);
+        });
+
+        var sortedMorton = new uint[bodyCount];
+        var sortedBody = new int[bodyCount];
+        for (var i = 0; i < bodyCount; i++)
+        {
+            var src = order[i];
+            sortedMorton[i] = hostMorton[src];
+            sortedBody[i] = hostIndices[src];
+        }
+
+        Array.Copy(sortedMorton, hostMorton, bodyCount);
+        Array.Copy(sortedBody, hostIndices, bodyCount);
+
+        fixed (uint* mortonPtr = hostMorton)
+        fixed (int* indexPtr = hostIndices)
+        {
+            CudaDriver.Check(CudaDriver.cuMemcpyHtoD_v2(
+                mortonCodes, (nint)mortonPtr, (ulong)(bodyCount * sizeof(uint))));
+            CudaDriver.Check(CudaDriver.cuMemcpyHtoD_v2(
+                sortedIndices, (nint)indexPtr, (ulong)(bodyCount * sizeof(int))));
+        }
     }
 
     void MergeBoundsOnHost(int bodyCount)
@@ -139,17 +183,6 @@ sealed unsafe class BarnesHutSolver : IDisposable
         hostBoundsMax = new float4(mx.x + pad, mx.y + pad, mx.z + pad, 0f);
     }
 
-    void BitonicSort(int sortN)
-    {
-        var threads = (uint)BlockSize;
-        var blocks = (uint)((sortN + BlockSize - 1) / BlockSize);
-        for (var k = 2; k <= sortN; k <<= 1)
-        {
-            for (var j = k >> 1; j > 0; j >>= 1)
-                Launch(bitonicKernel, blocks, threads, 0, mortonCodes, sortedIndices, sortN, k, j);
-        }
-    }
-
     void AggregateInternalNodes(int bodyCount)
     {
         var n = bodyCount;
@@ -174,8 +207,10 @@ sealed unsafe class BarnesHutSolver : IDisposable
                 node.Com1 = (left.Com1 * left.Mass + right.Com1 * right.Mass) / totalMass;
                 node.Com2 = (left.Com2 * left.Mass + right.Com2 * right.Mass) / totalMass;
                 node.Size = Math.Max(
-                    Extent(node.Com0, node.Com1, node.Com2, left),
-                    Extent(node.Com0, node.Com1, node.Com2, right));
+                    Math.Max(left.Size, right.Size) * 1.25f,
+                    Math.Max(
+                        Extent(node.Com0, node.Com1, node.Com2, left),
+                        Extent(node.Com0, node.Com1, node.Com2, right)));
                 node.Center0 = node.Com0;
                 node.Center1 = node.Com1;
                 node.Center2 = node.Com2;
@@ -187,20 +222,34 @@ sealed unsafe class BarnesHutSolver : IDisposable
         }
     }
 
+    void ValidateTree(int bodyCount)
+    {
+        var n = bodyCount;
+        var root = hostNodeScratch[0];
+        var expectedMass = 0f;
+        var expectedCom = new Vector3(0, 0, 0);
+        for (var i = n - 1; i < n * 2 - 1; i++)
+        {
+            ref var leaf = ref hostNodeScratch[i];
+            expectedMass += leaf.Mass;
+            expectedCom += new Vector3(leaf.Com0, leaf.Com1, leaf.Com2) * leaf.Mass;
+        }
+        if (expectedMass <= 0f)
+            return;
+        expectedCom /= expectedMass;
+        var rootCom = new Vector3(root.Com0, root.Com1, root.Com2);
+        var comErr = (rootCom - expectedCom).Length();
+        if (root.Mass <= 0f || MathF.Abs(root.Mass - expectedMass) > expectedMass * 0.01f || comErr > 1f)
+            throw new InvalidOperationException(
+                $"Barnes–Hut tree invalid: root mass={root.Mass:F3} expected={expectedMass:F3} comErr={comErr:F3}");
+    }
+
     static float Extent(float cx, float cy, float cz, BhNode child)
     {
         var dx = child.Com0 - cx;
         var dy = child.Com1 - cy;
         var dz = child.Com2 - cz;
         return MathF.Sqrt(dx * dx + dy * dy + dz * dz) + child.Size;
-    }
-
-    static int NextPowerOfTwo(int v)
-    {
-        var p = 1;
-        while (p < v)
-            p <<= 1;
-        return p;
     }
 
     static void Launch(nint kernel, uint gridX, uint blockX, uint sharedBytes, params object[] args)
@@ -243,7 +292,7 @@ sealed unsafe class BarnesHutSolver : IDisposable
         if (sortedIndices != 0) CudaDriver.cuMemFree_v2(sortedIndices);
         if (nodesDevice != 0) CudaDriver.cuMemFree_v2(nodesDevice);
         blockMin = blockMax = mortonCodes = sortedIndices = nodesDevice = 0;
-        capacity = sortCapacity = nodeCapacity = numBlocks = 0;
+        capacity = nodeCapacity = numBlocks = 0;
     }
 
     public void Dispose() => FreeBuffers();

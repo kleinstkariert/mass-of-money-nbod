@@ -31,7 +31,7 @@ Dependencies → Files → `lib\VL.NBody.CUDA.dll` (do **not** use the VL NuGet 
 | `Debug Readback` | bool | optional CPU spread (default off) — use instead of `ReadBackVec3` on the buffer |
 | `Positions` | Spread Vector3 | only when `Debug Readback` true |
 | `Is Gpu Ready` | bool | |
-| `Device Info` | string | CUDA GPU name |
+| `Device Info` | string | GPU name + `\| all-pairs` or `\| barnes-hut` (≥4096 bodies) |
 | `Init Error` | string | empty = OK |
 
 ## Wiring
@@ -66,7 +66,7 @@ For GPU buffer inspection, either use **`Debug Readback`** on the node or connec
 
 ## GPU data path
 
-1. Physics: CUDA `float4` (xyz + mass in `.w`), tiled O(N²) forces
+1. Physics: CUDA `float4` — **all-pairs** if N&lt;4096, **Barnes–Hut** if N≥4096
 2. Render: `pack_positions` → CommandList `SetData` → `Positions Buffer`
 3. Fuse reads buffer on GPU
 
@@ -87,3 +87,13 @@ RTX 4080 Laptop, O(N²) kernel: ~60 fps @ 50k, ~30 fps @ 100k. Barnes–Hut targ
 | `ReadBackVec3` index error | Do not wire `Body Count` to element count at startup |
 
 Wire **`Init Error`** to a string IOBox to see runtime failures.
+
+## Physics validation
+
+**Headless (recommended before Gamma):**
+
+```powershell
+scripts\validate_physics.ps1 4096 8192
+```
+
+**In patch (`GPU_StrideFuseTest.vl`):** `Debug Readback` → `Average` → IOBox. On open / count change the sim bangs. If the average position drifts toward a corner while `Device Info` shows `barnes-hut`, BH is still wrong. Agents must not edit the patch unless asked — cannot read IOBox values from disk.
