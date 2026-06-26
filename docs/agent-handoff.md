@@ -160,3 +160,4 @@ Schema in `docs/dataset-schema.md` — user loads via spreads manually; dedicate
 | `docs/dataset-schema.md` | CSV column spec |
 | `docs/setup.md` | Toolchain install |
 | `docs/agent-handoff.md` | This file — agent context |
+| `docs/error-reports/` | Failure log for rollbacks and retries |

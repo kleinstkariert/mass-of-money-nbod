@@ -24,11 +24,12 @@ static class StrideNativeInterop
     {
         foreach (var marshalTypeName in new[]
                  {
-                     "Stride.Graphics.SharpDXInterop, Stride.Graphics",
-                     "Stride.Graphics.GraphicsMarshal, Stride.Graphics"
+                     "Stride.Graphics.SharpDXInterop",
+                     "Stride.Graphics.GraphicsMarshal"
                  })
         {
-            var marshalType = Type.GetType(marshalTypeName);
+            var marshalType = typeof(GraphicsDevice).Assembly.GetType(marshalTypeName)
+                              ?? Type.GetType($"{marshalTypeName}, Stride.Graphics");
             if (marshalType == null)
                 continue;
 

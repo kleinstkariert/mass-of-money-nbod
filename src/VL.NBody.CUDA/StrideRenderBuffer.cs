@@ -13,8 +13,24 @@ sealed class StrideRenderBuffer : IDisposable
     int elementCount;
 
     public bool IsReady => strideBuffer != null;
+    public bool OwnsBuffer => strideBuffer != null;
 
     public Stride.Graphics.Buffer? StrideBuffer => strideBuffer;
+
+    /// <summary>Share an existing buffer for CPU fallback upload (interop path).</summary>
+    public void Adopt(Stride.Graphics.Buffer buffer, GraphicsDevice graphicsDevice, int count)
+    {
+        strideBuffer = buffer;
+        device = graphicsDevice;
+        elementCount = count;
+    }
+
+    public void ReleaseBufferReference()
+    {
+        strideBuffer = null;
+        elementCount = 0;
+        device = null;
+    }
 
     public bool Matches(GraphicsDevice graphicsDevice, int count)
         => IsReady

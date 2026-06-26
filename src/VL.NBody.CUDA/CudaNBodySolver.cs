@@ -22,7 +22,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint accDevice;
     nint impulseDevice;
     nint renderPackDevice;
-    StrideRenderBuffer? renderBuffer;
+    CudaInteropRenderBuffer? renderBuffer;
     GraphicsDevice? renderDevice;
     int bodyCount;
     int deviceIndex;
@@ -32,12 +32,15 @@ sealed unsafe class CudaNBodySolver : IDisposable
     bool ready;
     bool kernelsLoaded;
     bool ownsContext;
+    nint boundD3d11Device;
     string lastError = "";
+    string renderPath = "";
     string deviceName = "";
 
     public bool IsReady => ready;
     public string LastError => lastError;
     public string DeviceName => deviceName;
+    public string RenderPath => renderPath;
     public int BodyCount => bodyCount;
     public Stride.Graphics.Buffer? PositionsBuffer => renderBuffer?.StrideBuffer;
 
@@ -45,7 +48,10 @@ sealed unsafe class CudaNBodySolver : IDisposable
     {
         if (device == null)
             return;
+
         renderDevice = device;
+        if (ready)
+            EnsureContext();
     }
 
     /// <summary>Lazy init ? call once Stride GraphicsDevice is available.</summary>
@@ -66,29 +72,16 @@ sealed unsafe class CudaNBodySolver : IDisposable
         try
         {
             CudaDriver.Check(CudaDriver.cuInit(0));
-            deviceIndex = SelectCudaDevice(out deviceName);
+            CudaDriver.Check(CudaDriver.cuDeviceGetCount(out var count));
+            if (count <= 0)
+                throw new InvalidOperationException("No CUDA devices found.");
 
-            // Share Gamma/Stride's primary CUDA context instead of creating a competing one.
-            var primary = CudaDriver.cuDevicePrimaryCtxRetain(out context, deviceIndex);
-            if (primary == CudaDriver.CUDA_SUCCESS)
-            {
-                ownsContext = false;
-            }
-            else
-            {
-                CudaDriver.Check(CudaDriver.cuCtxCreate_v2(out context, 0, deviceIndex));
-                ownsContext = true;
-            }
-
-            CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
+            deviceName = "";
             return true;
         }
         catch (Exception ex)
         {
-            var countHint = DescribeDeviceCount();
-            lastError = string.IsNullOrEmpty(countHint)
-                ? FormatCudaError(ex.Message)
-                : $"{FormatCudaError(ex.Message)} [{countHint}]";
+            lastError = FormatCudaError(ex.Message);
             return false;
         }
     }
@@ -307,8 +300,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
         if (renderDevice == null)
             return;
 
-        renderBuffer ??= new StrideRenderBuffer();
-        renderBuffer.Ensure(renderDevice, bodyCount);
+        renderBuffer ??= new CudaInteropRenderBuffer();
+        renderBuffer.Ensure(renderDevice, bodyCount, EnsureContext);
 
         if (renderPackDevice == 0)
             CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out renderPackDevice, (ulong)(bodyCount * Float3Bytes)));
@@ -332,28 +325,55 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public void SyncRenderBuffer()
     {
         if (posDevice == 0 || bodyCount == 0 || renderBuffer?.IsReady != true
-            || renderPackDevice == 0 || packKernel == 0 || renderDevice == null)
+            || packKernel == 0 || renderDevice == null)
             return;
 
         try
         {
             EnsureContext();
+
+            if (renderPackDevice == 0)
+                CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out renderPackDevice, (ulong)(bodyCount * Float3Bytes)));
+
             var blocks = (uint)((bodyCount + BlockSize - 1) / BlockSize);
             var threads = (uint)BlockSize;
+            var byteCount = bodyCount * Float3Bytes;
 
             int n = bodyCount;
-            nint src = posDevice;
-            nint dst = renderPackDevice;
-            Launch(packKernel, blocks, threads, 0, src, dst, n);
+            Launch(packKernel, blocks, threads, 0, posDevice, renderPackDevice, n);
             CudaDriver.Check(CudaDriver.cuCtxSynchronize());
+
+            string? interopError = null;
+            if (renderBuffer.UsesGpuInterop
+                && renderBuffer.TryCopyDeviceToD3D(
+                    renderDevice, renderPackDevice, byteCount, EnsureContext, out interopError))
+            {
+                lastError = "";
+                renderPath = "cuda-d3d11-interop";
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(interopError))
+            {
+                var stage = renderBuffer.LastFailureStage ?? "map/copy";
+                renderBuffer.DisableInterop($"CUDA–D3D11 interop {stage} failed: {interopError}");
+            }
+            else if (!string.IsNullOrEmpty(renderBuffer.InteropError))
+            {
+                lastError = renderBuffer.InteropError;
+            }
+
+            if (hostRender.Length < bodyCount)
+                hostRender = new Vector3[bodyCount];
 
             fixed (Vector3* host = hostRender)
             {
                 CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
-                    (nint)host, renderPackDevice, (ulong)(bodyCount * Float3Bytes)));
+                    (nint)host, renderPackDevice, (ulong)byteCount));
             }
 
-            renderBuffer.Upload(renderDevice, hostRender, bodyCount);
+            renderBuffer.UploadCpu(renderDevice, hostRender, bodyCount);
+            renderPath = "command-list-upload";
             lastError = "";
         }
         catch (Exception ex)
@@ -402,8 +422,27 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     void EnsureContext()
     {
-        if (context != 0)
-            CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
+        if (renderDevice != null)
+        {
+            CudaD3D11Binding.EnsureContext(
+                renderDevice, ref context, ref deviceIndex, ref ownsContext, ref boundD3d11Device, ref deviceName);
+            return;
+        }
+
+        if (context == 0)
+        {
+            deviceIndex = SelectCudaDevice(out deviceName);
+            var primary = CudaDriver.cuDevicePrimaryCtxRetain(out context, deviceIndex);
+            if (primary == CudaDriver.CUDA_SUCCESS)
+                ownsContext = false;
+            else
+            {
+                CudaDriver.Check(CudaDriver.cuCtxCreate_v2(out context, 0, deviceIndex));
+                ownsContext = true;
+            }
+        }
+
+        CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
     }
 
     static (byte[] image, string kind)? LoadEmbeddedKernelImage()
@@ -449,12 +488,16 @@ sealed unsafe class CudaNBodySolver : IDisposable
             CudaDriver.cuModuleUnload(module);
         if (context != 0)
         {
-            if (ownsContext)
+            if (renderDevice != null)
+                CudaD3D11Binding.ReleaseContext(ref context, ref deviceIndex, ref ownsContext);
+            else if (ownsContext)
                 CudaDriver.cuCtxDestroy_v2(context);
             else
                 CudaDriver.cuDevicePrimaryCtxRelease(deviceIndex);
+            context = 0;
         }
-        module = context = 0;
+        boundD3d11Device = 0;
+        module = 0;
         ready = false;
     }
 
@@ -544,6 +587,17 @@ static unsafe class CudaDriver
 
     [DllImport("nvcuda.dll")]
     public static extern int cuMemcpyDtoD_v2(nint dst, nint src, ulong bytesize);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuGraphicsResourceSetMapFlags(nint resource, uint flags);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuD3D11GetDevices(
+        out uint cudaDeviceCount,
+        int[] cudaDevices,
+        uint cudaDeviceCountMax,
+        nint d3d11Device,
+        uint deviceList);
 
     [DllImport("nvcuda.dll")]
     public static extern int cuGraphicsD3D11RegisterResource(out nint pCudaResource, nint pD3DResource, uint flags);
