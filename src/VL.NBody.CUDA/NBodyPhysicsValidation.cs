@@ -52,9 +52,9 @@ public sealed class NBodyPhysicsValidation
             meanRel = compare.MeanRelativeError;
         }
 
-        var bhCentroid = RunSimulation(positions, velocities, masses, profile, steps, barnesHut: true,
+        var bhCentroid = RunSimulation(positions, velocities, masses, profile, steps, NBodyPhysicsMode.BarnesHut,
             out var bhAverage);
-        var pairsCentroid = RunSimulation(positions, velocities, masses, profile, steps, barnesHut: false,
+        var pairsCentroid = RunSimulation(positions, velocities, masses, profile, steps, NBodyPhysicsMode.AllPairs,
             out var pairsAverage);
 
         var bhDrift = (bhCentroid - initialCom).Length();
@@ -103,13 +103,38 @@ public sealed class NBodyPhysicsValidation
         return !(allNegative || allPositive);
     }
 
+    static Spread<Vector3> RunSimulationPositions(
+        Spread<Vector3> positions,
+        Spread<Vector3> velocities,
+        Spread<float> masses,
+        SimulationProfile profile,
+        int steps,
+        NBodyPhysicsMode mode)
+    {
+        using var solver = new CudaNBodySolver();
+        solver.EnsureInitialized();
+        if (!solver.IsReady)
+            throw new InvalidOperationException(solver.LastError);
+        solver.SetBodies(positions, velocities, masses);
+        solver.PhysicsMode = mode;
+        if (mode == NBodyPhysicsMode.BarnesHut)
+            solver.EnsureBarnesHutCapacity();
+        else if (mode == NBodyPhysicsMode.GridMonopole)
+            solver.EnsureGridFieldCapacity();
+
+        for (var s = 0; s < steps; s++)
+            solver.Step(profile.DeltaTime, profile.Gravity, profile.TimeScale, profile.Softening);
+
+        return solver.DownloadPositions();
+    }
+
     static Vector3 RunSimulation(
         Spread<Vector3> positions,
         Spread<Vector3> velocities,
         Spread<float> masses,
         SimulationProfile profile,
         int steps,
-        bool barnesHut,
+        NBodyPhysicsMode mode,
         out Vector3 arithmeticAverage)
     {
         using var solver = new CudaNBodySolver();
@@ -117,8 +142,11 @@ public sealed class NBodyPhysicsValidation
         if (!solver.IsReady)
             throw new InvalidOperationException(solver.LastError);
         solver.SetBodies(positions, velocities, masses);
-        solver.UseBarnesHut = barnesHut;
-        solver.ForceAllPairsOnly(false);
+        solver.PhysicsMode = mode;
+        if (mode == NBodyPhysicsMode.BarnesHut)
+            solver.EnsureBarnesHutCapacity();
+        else if (mode == NBodyPhysicsMode.GridMonopole)
+            solver.EnsureGridFieldCapacity();
 
         for (var s = 0; s < steps; s++)
             solver.Step(profile.DeltaTime, profile.Gravity, profile.TimeScale, profile.Softening);
@@ -126,6 +154,225 @@ public sealed class NBodyPhysicsValidation
         arithmeticAverage = Centroid(solver.DownloadPositions());
         return solver.ComputeMassCentroid();
     }
+
+    public sealed record BenchmarkResult(
+        int BodyCount,
+        int Steps,
+        int WarmupSteps,
+        double BarnesHutMsPerStep,
+        double GridMsPerStep,
+        double AllPairsMsPerStep,
+        string BarnesHutPath,
+        string GridPath,
+        string DeviceName);
+
+    public static BenchmarkResult RunBenchmark(int bodyCount, int steps = 120, int warmupSteps = 20)
+    {
+        var profile = SimulationProfile.For("gamma");
+        var (positions, velocities, masses) = CreateDataset(bodyCount, profile);
+
+        double TimeMode(NBodyPhysicsMode mode, out string physicsPath)
+        {
+            using var solver = new CudaNBodySolver();
+            solver.EnsureInitialized();
+            if (!solver.IsReady)
+                throw new InvalidOperationException(solver.LastError);
+            solver.SetBodies(positions, velocities, masses);
+            solver.PhysicsMode = mode;
+            if (mode == NBodyPhysicsMode.BarnesHut)
+                solver.EnsureBarnesHutCapacity();
+            else if (mode == NBodyPhysicsMode.GridMonopole)
+                solver.EnsureGridFieldCapacity();
+
+            for (var w = 0; w < warmupSteps; w++)
+                solver.Step(profile.DeltaTime, profile.Gravity, profile.TimeScale, profile.Softening);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (var s = 0; s < steps; s++)
+                solver.Step(profile.DeltaTime, profile.Gravity, profile.TimeScale, profile.Softening);
+            solver.FlushGpu();
+            sw.Stop();
+            physicsPath = solver.PhysicsPath;
+            return sw.Elapsed.TotalMilliseconds / steps;
+        }
+
+        var bhMs = TimeMode(NBodyPhysicsMode.BarnesHut, out var bhPath);
+        var gridMs = TimeMode(NBodyPhysicsMode.GridMonopole, out var gridPath);
+        var pairsMs = TimeMode(NBodyPhysicsMode.AllPairs, out _);
+        using var probe = new CudaNBodySolver();
+        probe.EnsureInitialized();
+
+        return new BenchmarkResult(
+            bodyCount,
+            steps,
+            warmupSteps,
+            bhMs,
+            gridMs,
+            pairsMs,
+            bhPath,
+            gridPath,
+            probe.DeviceName);
+    }
+
+    public static string FormatBenchmark(BenchmarkResult r) =>
+        $"""
+         N={r.BodyCount} steps={r.Steps} warmup={r.WarmupSteps}
+         barnes-hut ({r.BarnesHutPath}): {r.BarnesHutMsPerStep:F2} ms/step ({1000.0 / r.BarnesHutMsPerStep:F1} steps/s)
+         grid ({r.GridPath}):         {r.GridMsPerStep:F2} ms/step ({1000.0 / r.GridMsPerStep:F1} steps/s)
+         all-pairs:                   {r.AllPairsMsPerStep:F2} ms/step ({1000.0 / r.AllPairsMsPerStep:F1} steps/s)
+         device: {r.DeviceName}
+         """;
+
+    public sealed record MotionResult(
+        int BodyCount,
+        int Steps,
+        float MaxBhDisplacement,
+        float MaxPairsDisplacement,
+        float MeanBhDisplacement,
+        float MeanPairsDisplacement,
+        float MaxAccelRelError,
+        bool BhMoves,
+        bool Passed);
+
+    /// <summary>Quick headless motion check (no Gamma / Stride required).</summary>
+    public static MotionResult RunMotionCheck(int bodyCount, int steps = 200, string profileName = "gamma")
+    {
+        var profile = SimulationProfile.For(profileName);
+        var (positions, velocities, masses) = CreateDataset(bodyCount, profile);
+
+        float maxRel = 0f;
+        using (var compare = new CudaNBodySolver())
+        {
+            compare.EnsureInitialized();
+            if (!compare.IsReady)
+                throw new InvalidOperationException(compare.LastError);
+            compare.SetBodies(positions, velocities, masses);
+            maxRel = compare.CompareForceKernels(profile.Gravity, profile.Softening).MaxRelativeError;
+        }
+
+        var bhPos = RunSimulationPositions(positions, velocities, masses, profile, steps, NBodyPhysicsMode.BarnesHut);
+        var pairsPos = RunSimulationPositions(positions, velocities, masses, profile, steps, NBodyPhysicsMode.AllPairs);
+
+        var maxBh = 0f;
+        var maxPairs = 0f;
+        var sumBh = 0f;
+        var sumPairs = 0f;
+        var n = Math.Min(bhPos.Count, pairsPos.Count);
+        for (var i = 0; i < n; i++)
+        {
+            var dbh = (bhPos[i] - positions[i]).Length();
+            var dp = (pairsPos[i] - positions[i]).Length();
+            maxBh = MathF.Max(maxBh, dbh);
+            maxPairs = MathF.Max(maxPairs, dp);
+            sumBh += dbh;
+            sumPairs += dp;
+        }
+
+        var meanBh = n > 0 ? sumBh / n : 0f;
+        var bhMoves = maxBh > 1e-4f;
+        var passed = bhMoves && maxBh > maxPairs * 0.05f;
+
+        return new MotionResult(bodyCount, steps, maxBh, maxPairs, meanBh, sumPairs / Math.Max(n, 1),
+            maxRel, bhMoves, passed);
+    }
+
+    public sealed record GridStabilityResult(
+        int BodyCount,
+        int Steps,
+        float InitialCloudRadius,
+        float GridMaxRadius,
+        float GridFinalRadius,
+        float GridComDrift,
+        float AllPairsMaxRadius,
+        float AllPairsFinalRadius,
+        bool ParticlesMove,
+        bool Passed);
+
+    /// <summary>Grid monopole should not eject worse than all-pairs on the same dataset.</summary>
+    public static GridStabilityResult RunGridStabilityCheck(int bodyCount, int steps = 400, string profileName = "gamma")
+    {
+        var profile = SimulationProfile.For(profileName);
+        var (positions, velocities, masses) = CreateDataset(bodyCount, profile);
+        var initialCom = MassCentroid(positions, masses);
+        var initialRadius = MaxRadius(positions, initialCom);
+
+        float RunMode(NBodyPhysicsMode mode, out float finalRadius, out float comDrift)
+        {
+            using var solver = new CudaNBodySolver();
+            solver.EnsureInitialized();
+            if (!solver.IsReady)
+                throw new InvalidOperationException(solver.LastError);
+            solver.SetBodies(positions, velocities, masses);
+            solver.PhysicsMode = mode;
+            if (mode == NBodyPhysicsMode.GridMonopole)
+                solver.EnsureGridFieldCapacity();
+            else if (mode == NBodyPhysicsMode.BarnesHut)
+                solver.EnsureBarnesHutCapacity();
+
+            var maxRadius = initialRadius;
+            for (var s = 0; s < steps; s++)
+            {
+                solver.Step(profile.DeltaTime, profile.Gravity, profile.TimeScale, profile.Softening);
+                if (s % 20 == 19 || s == steps - 1)
+                {
+                    var pos = solver.DownloadPositions();
+                    var com = MassCentroid(pos, masses);
+                    maxRadius = MathF.Max(maxRadius, MaxRadius(pos, com));
+                }
+            }
+
+            var finalPos = solver.DownloadPositions();
+            var finalCom = MassCentroid(finalPos, masses);
+            finalRadius = MaxRadius(finalPos, finalCom);
+            comDrift = (finalCom - initialCom).Length();
+            return maxRadius;
+        }
+
+        var gridMax = RunMode(NBodyPhysicsMode.GridMonopole, out var gridFinal, out var gridDrift);
+        var pairsMax = RunMode(NBodyPhysicsMode.AllPairs, out var pairsFinal, out _);
+        var finalPos = RunSimulationPositions(positions, velocities, masses, profile, steps, NBodyPhysicsMode.GridMonopole);
+        var particlesMove = MaxDisplacement(positions, finalPos) > 1e-3f;
+        var passed = particlesMove && gridMax <= pairsMax * 1.35f && gridFinal <= pairsFinal * 1.35f;
+
+        return new GridStabilityResult(
+            bodyCount, steps, initialRadius, gridMax, gridFinal, gridDrift,
+            pairsMax, pairsFinal, particlesMove, passed);
+    }
+
+    static float MaxRadius(Spread<Vector3> positions, Vector3 center)
+    {
+        var max = 0f;
+        foreach (var p in positions)
+            max = MathF.Max(max, (p - center).Length());
+        return max;
+    }
+
+    static float MaxDisplacement(Spread<Vector3> initial, Spread<Vector3> final)
+    {
+        var n = Math.Min(initial.Count, final.Count);
+        var max = 0f;
+        for (var i = 0; i < n; i++)
+            max = MathF.Max(max, (final[i] - initial[i]).Length());
+        return max;
+    }
+
+    public static string FormatGridStability(GridStabilityResult r) =>
+        $"""
+         N={r.BodyCount} steps={r.Steps} profile=gamma
+         initialRadius={r.InitialCloudRadius:F4}
+         grid:     max={r.GridMaxRadius:F4} final={r.GridFinalRadius:F4} comDrift={r.GridComDrift:F4}
+         all-pairs max={r.AllPairsMaxRadius:F4} final={r.AllPairsFinalRadius:F4}
+         particlesMove={r.ParticlesMove} passed={r.Passed} (grid within 1.35x all-pairs)
+         """;
+
+    public static string FormatMotion(MotionResult r) =>
+        $"""
+         N={r.BodyCount} steps={r.Steps} profile=gamma
+         force maxRelErr={r.MaxAccelRelError:F4}
+         max displacement  bh={r.MaxBhDisplacement:F6}  pairs={r.MaxPairsDisplacement:F6}
+         mean displacement bh={r.MeanBhDisplacement:F6}  pairs={r.MeanPairsDisplacement:F6}
+         bhMoves={r.BhMoves} passed={r.Passed}
+         """;
 
     public static string Format(Result r) =>
         $"""

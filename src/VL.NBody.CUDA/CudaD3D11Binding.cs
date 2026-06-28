@@ -40,6 +40,7 @@ static class CudaD3D11Binding
         if (context != 0 && deviceIndex == matchedDevice && boundD3d11Device == d3d11Device)
         {
             CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
+            BhCubSort.BindCudaDevice(deviceIndex);
             return;
         }
 
@@ -63,6 +64,7 @@ static class CudaD3D11Binding
         }
 
         CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
+        BhCubSort.BindCudaDevice(deviceIndex);
     }
 
     public static void ReleaseContext(ref nint context, ref int deviceIndex, ref bool ownsContext)

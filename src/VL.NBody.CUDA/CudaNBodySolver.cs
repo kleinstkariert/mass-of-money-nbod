@@ -15,14 +15,13 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint module;
     nint forceKernel;
     nint updateKernel;
-    nint impulseKernel;
     nint packKernel;
     nint centroidKernel;
     BarnesHutSolver? barnesHut;
+    GridFieldSolver? gridField;
     nint posDevice;
     nint velDevice;
     nint accDevice;
-    nint impulseDevice;
     nint renderPackDevice;
     nint centroidPartial;
     int centroidBlocks;
@@ -41,8 +40,10 @@ sealed unsafe class CudaNBodySolver : IDisposable
     string renderPath = "";
     string physicsPath = "all-pairs";
     string deviceName = "";
-    bool forceAllPairsOnly;
-    bool useBarnesHut;
+    NBodyPhysicsMode physicsMode = NBodyPhysicsMode.AllPairs;
+    float barnesHutTheta = BarnesHutSolver.DefaultTheta;
+    int barnesHutRebuildInterval = 4;
+    int gridFieldResolution = GridFieldSolver.DefaultGridRes;
     Vector3 initialCentroid;
     Vector3 cornerDirection;
     readonly GCHandle[] launchArgHandles = new GCHandle[16];
@@ -58,13 +59,46 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public int BodyCount => bodyCount;
     public Stride.Graphics.Buffer? PositionsBuffer => renderBuffer?.StrideBuffer;
 
-    public void ForceAllPairsOnly(bool enabled) => forceAllPairsOnly = enabled;
+    public void ForceAllPairsOnly(bool enabled)
+        => physicsMode = enabled ? NBodyPhysicsMode.AllPairs : physicsMode;
 
-    /// <summary>When true, use Barnes–Hut instead of all-pairs (manual toggle; no body-count auto-switch).</summary>
+    /// <summary>Explicit physics backend (no automatic switching by body count).</summary>
+    public NBodyPhysicsMode PhysicsMode
+    {
+        get => physicsMode;
+        set => physicsMode = value;
+    }
+
+    /// <summary>Legacy alias — sets <see cref="PhysicsMode"/> to Barnes–Hut or all-pairs.</summary>
     public bool UseBarnesHut
     {
-        get => useBarnesHut;
-        set => useBarnesHut = value;
+        get => physicsMode == NBodyPhysicsMode.BarnesHut;
+        set => physicsMode = value ? NBodyPhysicsMode.BarnesHut : NBodyPhysicsMode.AllPairs;
+    }
+
+    /// <summary>Opening angle for BH tree (1.0 = fast/approximate, 0.5 = accurate).</summary>
+    public float BarnesHutTheta
+    {
+        get => barnesHutTheta;
+        set => barnesHutTheta = Math.Clamp(value, 0.1f, 2.0f);
+    }
+
+    /// <summary>Rebuild BH tree every N frames (1 = each frame). Higher = faster, less accurate.</summary>
+    public int BarnesHutRebuildInterval
+    {
+        get => barnesHutRebuildInterval;
+        set => barnesHutRebuildInterval = Math.Max(1, value);
+    }
+
+    /// <summary>Uniform grid resolution per axis (4–32). Total cells = res³.</summary>
+    public int GridFieldResolution
+    {
+        get => gridFieldResolution;
+        set
+        {
+            gridFieldResolution = Math.Clamp(value, 4, 32);
+            gridField?.SetGridResolution(gridFieldResolution);
+        }
     }
 
     public void ResetToInitialState()
@@ -106,8 +140,10 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
             CudaDriver.Check(CudaDriver.cuMemsetD8_v2(accPairs, 0, (ulong)(bodyCount * Float4Bytes)));
             Launch(forceKernel, blocks, threads, shared, posDevice, accPairs, n, grav, soft);
+            FlushGpu();
 
-            barnesHut!.CalculateForces(posDevice, accBh, bodyCount, gravity, softening, BarnesHutSolver.DefaultTheta);
+            barnesHut!.CalculateForces(posDevice, accBh, bodyCount, gravity, softening, barnesHutTheta);
+            FlushGpu();
 
             var pairs = new float4[bodyCount];
             var bh = new float4[bodyCount];
@@ -210,10 +246,10 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out forceKernel, module, "calculate_forces"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out updateKernel, module, "update"));
-        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out impulseKernel, module, "apply_impulses"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out packKernel, module, "pack_positions"));
         CudaDriver.Check(CudaDriver.cuModuleGetFunction(out centroidKernel, module, "reduce_centroid"));
         barnesHut = new BarnesHutSolver(module);
+        gridField = new GridFieldSolver(module, gridFieldResolution);
         kernelsLoaded = true;
         lastError = "";
     }
@@ -283,8 +319,20 @@ sealed unsafe class CudaNBodySolver : IDisposable
         UploadAll();
         UpdateInitialCentroid();
 
-        if (useBarnesHut)
+        if (physicsMode == NBodyPhysicsMode.BarnesHut)
             EnsureBarnesHutCapacity();
+        else if (physicsMode == NBodyPhysicsMode.GridMonopole)
+            EnsureGridFieldCapacity();
+    }
+
+    public void EnsureGridFieldCapacity()
+    {
+        if (!ready || bodyCount == 0 || gridField == null)
+            return;
+
+        EnsureContext();
+        EnsureKernelsLoaded();
+        gridField.EnsureCapacity(bodyCount);
     }
 
     /// <summary>Allocate Barnes–Hut GPU buffers for the current body count.</summary>
@@ -389,34 +437,42 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         CudaDriver.Check(CudaDriver.cuMemsetD8_v2(accDevice, 0, (ulong)(bodyCount * Float4Bytes)));
 
-        if (useBarnesHut && !forceAllPairsOnly && barnesHut != null)
+        switch (physicsMode)
         {
-            try
-            {
-                barnesHut.CalculateForces(posDevice, accDevice, bodyCount, gravity, softening, BarnesHutSolver.DefaultTheta);
-                physicsPath = "barnes-hut";
-            }
-            catch (Exception ex)
-            {
-                lastError = $"Barnes–Hut failed ({ex.Message}); using all-pairs.";
-                int n = bodyCount;
-                float grav = gravity;
-                float soft = softening;
-                Launch(forceKernel, blocks, threads, shared, posDevice, accDevice, n, grav, soft);
-                physicsPath = "all-pairs";
-            }
-        }
-        else
-        {
-            int n = bodyCount;
-            float grav = gravity;
-            float soft = softening;
-            nint dPos = posDevice;
-            nint dAcc = accDevice;
+            case NBodyPhysicsMode.BarnesHut when barnesHut != null:
+                try
+                {
+                    barnesHut.RebuildInterval = barnesHutRebuildInterval;
+                    barnesHut.CalculateForces(posDevice, accDevice, bodyCount, gravity, softening, barnesHutTheta);
+                    physicsPath = $"barnes-hut/{BarnesHutSolver.SortBackend}";
+                }
+                catch (Exception ex)
+                {
+                    var cubHint = BhCubSort.LoadError;
+                    lastError = string.IsNullOrEmpty(cubHint)
+                        ? $"Barnes–Hut failed ({ex.Message}); using all-pairs."
+                        : $"Barnes–Hut failed ({ex.Message}); using all-pairs. {cubHint}";
+                    LaunchAllPairsForces(blocks, threads, shared, gravity, softening);
+                }
+                break;
 
-            Launch(forceKernel, blocks, threads, shared,
-                dPos, dAcc, n, grav, soft);
-            physicsPath = "all-pairs";
+            case NBodyPhysicsMode.GridMonopole when gridField != null:
+                try
+                {
+                    gridField.SetGridResolution(gridFieldResolution);
+                    gridField.CalculateForces(posDevice, accDevice, bodyCount, gravity, softening);
+                    physicsPath = $"grid-monopole/G{gridField.GridResolution}";
+                }
+                catch (Exception ex)
+                {
+                    lastError = $"Grid field failed ({ex.Message}); using all-pairs.";
+                    LaunchAllPairsForces(blocks, threads, shared, gravity, softening);
+                }
+                break;
+
+            default:
+                LaunchAllPairsForces(blocks, threads, shared, gravity, softening);
+                break;
         }
 
         int bodyN = bodyCount;
@@ -427,30 +483,22 @@ sealed unsafe class CudaNBodySolver : IDisposable
             posDevice, dVel, dAcc2, bodyN, timeStep);
     }
 
-    public void ApplyImpulses(Spread<Vector3> impulses, float impulseStrength)
+    void LaunchAllPairsForces(uint blocks, uint threads, uint shared, float gravity, float softening)
     {
-        if (!ready || bodyCount == 0 || impulseStrength == 0f)
-            return;
-
-        EnsureContext();
-
-        var impulseHost = new float4[bodyCount];
-        var count = Math.Min(impulses.Count, bodyCount);
-        for (var i = 0; i < count; i++)
-        {
-            var imp = impulses[i];
-            impulseHost[i] = new float4(imp.X, imp.Y, imp.Z, 0f);
-        }
-
-        fixed (float4* src = impulseHost)
-        {
-            CudaDriver.Check(CudaDriver.cuMemcpyHtoD_v2(impulseDevice, (nint)src, (ulong)(bodyCount * Float4Bytes)));
-        }
-
         int n = bodyCount;
-        float strength = impulseStrength;
-        Launch(impulseKernel, (uint)((bodyCount + BlockSize - 1) / BlockSize), (uint)BlockSize, 0,
-            velDevice, impulseDevice, n, strength);
+        float grav = gravity;
+        float soft = softening;
+        Launch(forceKernel, blocks, threads, shared, posDevice, accDevice, n, grav, soft);
+        physicsPath = "all-pairs";
+    }
+
+    /// <summary>Wait for pending GPU work (timing / readback).</summary>
+    public void FlushGpu()
+    {
+        if (!ready)
+            return;
+        EnsureContext();
+        CudaDriver.Check(CudaDriver.cuCtxSynchronize());
     }
 
     public Spread<Vector3> DownloadPositions()
@@ -495,7 +543,6 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out velDevice, (ulong)(count * Float4Bytes)));
         CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out accDevice, (ulong)(count * Float4Bytes)));
-        CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out impulseDevice, (ulong)(count * Float4Bytes)));
     }
 
     bool HasPositionStorage() => posDevice != 0;
@@ -653,6 +700,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         }
 
         CudaDriver.Check(CudaDriver.cuCtxSetCurrent(context));
+        BhCubSort.BindCudaDevice(deviceIndex);
     }
 
     static (byte[] image, string kind)? LoadEmbeddedKernelImage()
@@ -685,8 +733,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         if (posDevice != 0) CudaDriver.cuMemFree_v2(posDevice);
         if (velDevice != 0) CudaDriver.cuMemFree_v2(velDevice);
         if (accDevice != 0) CudaDriver.cuMemFree_v2(accDevice);
-        if (impulseDevice != 0) CudaDriver.cuMemFree_v2(impulseDevice);
-        posDevice = velDevice = accDevice = impulseDevice = renderPackDevice = centroidPartial = 0;
+        posDevice = velDevice = accDevice = renderPackDevice = centroidPartial = 0;
         centroidBlocks = 0;
         bodyCount = 0;
     }
@@ -798,6 +845,15 @@ static unsafe class CudaDriver
         nint stream,
         nint kernelParams,
         nint extra);
+
+    [DllImport("nvcuda.dll")]
+    public static extern int cuLaunchCooperativeKernel(
+        nint f,
+        uint gridDimX, uint gridDimY, uint gridDimZ,
+        uint blockDimX, uint blockDimY, uint blockDimZ,
+        uint sharedMemBytes,
+        nint stream,
+        nint kernelParams);
 
     [DllImport("nvcuda.dll")]
     public static extern int cuMemcpyDtoD_v2(nint dst, nint src, ulong bytesize);

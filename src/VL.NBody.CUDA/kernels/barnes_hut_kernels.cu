@@ -156,6 +156,43 @@ extern "C" __global__ void bh_aggregate_nodes(
     }
 }
 
+// Parallel bottom-up aggregation (Karras: child index > parent index).
+__device__ __forceinline__ void bh_aggregate_node(BhNode* __restrict__ nodes, const int i, const int n)
+{
+    if (i >= n - 1)
+        return;
+
+    BhNode node = nodes[i];
+    if (node.body >= 0)
+        return;
+
+    const BhNode left = nodes[node.left];
+    const BhNode right = nodes[node.right];
+    const float totalMass = left.mass + right.mass;
+    if (totalMass <= 0.f)
+        return;
+
+    node.mass = totalMass;
+    node.com[0] = (left.com[0] * left.mass + right.com[0] * right.mass) / totalMass;
+    node.com[1] = (left.com[1] * left.mass + right.com[1] * right.mass) / totalMass;
+    node.com[2] = (left.com[2] * left.mass + right.com[2] * right.mass) / totalMass;
+    node.center[0] = node.com[0];
+    node.center[1] = node.com[1];
+    node.center[2] = node.com[2];
+    const float extL = bh_node_extent(node.com[0], node.com[1], node.com[2], left);
+    const float extR = bh_node_extent(node.com[0], node.com[1], node.com[2], right);
+    node.size = fmaxf(fmaxf(left.size, right.size) * 1.25f, fmaxf(extL, extR));
+    nodes[i] = node;
+}
+
+extern "C" __global__ void bh_aggregate_pass(
+    BhNode* __restrict__ nodes,
+    const int numBodies)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    bh_aggregate_node(nodes, i, numBodies);
+}
+
 extern "C" __global__ void bh_morton_codes(
     const float4* __restrict__ pos,
     const int numBodies,
@@ -475,7 +512,7 @@ extern "C" __global__ void bh_build_links(
     }
 }
 
-extern "C" __global__ void bh_calculate_forces(
+extern "C" __global__ void __launch_bounds__(256, 4) bh_calculate_forces(
     const float4* __restrict__ pos,
     float4* __restrict__ acc,
     const BhNode* __restrict__ nodes,
@@ -490,13 +527,13 @@ extern "C" __global__ void bh_calculate_forces(
         return;
 
     const float4 my = pos[i];
-    const float3 myp = make_float3(my.x, my.y, my.z);
+    const float3 myp = float4_xyz(my);
     const float softeningSq = softening * softening;
     const float thetaSq = theta * theta;
 
     float3 a = make_float3(0.f, 0.f, 0.f);
 
-    int stack[128];
+    int stack[64];
     int sp = 0;
     stack[sp++] = 0;
 
@@ -522,8 +559,8 @@ extern "C" __global__ void bh_calculate_forces(
             const float sizeSq = size * size;
             if (sizeSq / distSq >= thetaSq)
             {
-                if (n.right >= 0 && sp < 128) stack[sp++] = n.right;
-                if (n.left >= 0 && sp < 128) stack[sp++] = n.left;
+                if (n.right >= 0 && sp < 64) stack[sp++] = n.right;
+                if (n.left >= 0 && sp < 64) stack[sp++] = n.left;
                 continue;
             }
         }
@@ -541,4 +578,107 @@ extern "C" __global__ void bh_calculate_forces(
     }
 
     acc[i] = make_float4(a.x, a.y, a.z, 0.f);
+}
+
+#define BH_WARP_SIZE 32
+#define BH_WARPS_PER_BLOCK 4
+#define BH_FORCE_BLOCK (BH_WARP_SIZE * BH_WARPS_PER_BLOCK)
+#define BH_STACK_CAP 64
+
+// One body per warp; shared stack reduces register pressure vs per-thread stacks.
+extern "C" __global__ void __launch_bounds__(BH_FORCE_BLOCK, 4) bh_calculate_forces_warp(
+    const float4* __restrict__ pos,
+    float4* __restrict__ acc,
+    const BhNode* __restrict__ nodes,
+    const int numBodies,
+    const int numNodes,
+    const float gravity,
+    const float softening,
+    const float theta)
+{
+    __shared__ int sStack[BH_WARPS_PER_BLOCK][BH_STACK_CAP];
+    __shared__ int sSp[BH_WARPS_PER_BLOCK];
+
+    const int warpInBlock = threadIdx.x / BH_WARP_SIZE;
+    const int lane = threadIdx.x & (BH_WARP_SIZE - 1);
+    const int bodyIdx = blockIdx.x * BH_WARPS_PER_BLOCK + warpInBlock;
+    if (bodyIdx >= numBodies)
+        return;
+
+    const unsigned int mask = 0xffffffffu;
+
+    if (lane == 0)
+    {
+        sSp[warpInBlock] = 1;
+        sStack[warpInBlock][0] = 0;
+    }
+    __syncwarp();
+
+    const float4 my = pos[bodyIdx];
+    const float3 myp = float4_xyz(my);
+    const float softeningSq = softening * softening;
+    const float thetaSq = theta * theta;
+    float3 a = make_float3(0.f, 0.f, 0.f);
+    int guard = 0;
+
+    for (;;)
+    {
+        if (++guard > 8192)
+            break;
+        int sp = lane == 0 ? sSp[warpInBlock] : 0;
+        sp = __shfl_sync(mask, sp, 0);
+        if (sp <= 0)
+            break;
+
+        int nodeIdx = -1;
+        if (lane == 0)
+            nodeIdx = sStack[warpInBlock][--sSp[warpInBlock]];
+        nodeIdx = __shfl_sync(mask, nodeIdx, 0);
+
+        if (nodeIdx < 0 || nodeIdx >= numNodes || nodeIdx == numBodies - 1)
+            continue;
+
+        const BhNode n = nodes[nodeIdx];
+        if (n.mass <= 0.f)
+            continue;
+
+        const float rx = n.com[0] - myp.x;
+        const float ry = n.com[1] - myp.y;
+        const float rz = n.com[2] - myp.z;
+        const float distSq = rx * rx + ry * ry + rz * rz + softeningSq;
+
+        if (n.body < 0)
+        {
+            const float size = fmaxf(n.size, 1e-4f);
+            const float sizeSq = size * size;
+            if (sizeSq / distSq >= thetaSq)
+            {
+                if (lane == 0)
+                {
+                    int top = sSp[warpInBlock];
+                    if (n.right >= 0 && top < BH_STACK_CAP)
+                        sStack[warpInBlock][top++] = n.right;
+                    if (n.left >= 0 && top < BH_STACK_CAP)
+                        sStack[warpInBlock][top++] = n.left;
+                    sSp[warpInBlock] = top;
+                }
+                __syncwarp();
+                continue;
+            }
+        }
+        else if (n.body == bodyIdx)
+        {
+            continue;
+        }
+
+        const float invDist = rsqrtf(distSq);
+        const float invDist3 = invDist * invDist * invDist;
+        const float scale = gravity * n.mass * invDist3;
+        a.x += scale * rx;
+        a.y += scale * ry;
+        a.z += scale * rz;
+    }
+
+    if (lane == 0)
+        acc[bodyIdx] = make_float4(a.x, a.y, a.z, 0.f);
 }

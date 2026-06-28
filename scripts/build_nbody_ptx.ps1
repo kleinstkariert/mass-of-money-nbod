@@ -20,6 +20,11 @@ try {
     cmd /c "`"$vcvars`" && `"$nvcc`" --ptx nbody_kernels.cu -o nbody_kernels.ptx -arch=compute_89"
     if ($LASTEXITCODE -ne 0) { throw "nvcc ptx failed" }
     Write-Host "Built: $ptx"
+
+    $cubScript = Join-Path $PSScriptRoot "build_bh_cub_sort.ps1"
+    if (Test-Path $cubScript) {
+        & $cubScript
+    }
 }
 finally {
     Pop-Location

@@ -8,4 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="..\VL.NBody.CUDA\VL.NBody.CUDA.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\lib\bh_cub_sort.dll" Link="bh_cub_sort.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\lib\bh_cub_sort.dll')" />
+  </ItemGroup>
 </Project>

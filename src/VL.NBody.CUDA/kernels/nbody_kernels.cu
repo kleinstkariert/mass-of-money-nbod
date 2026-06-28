@@ -72,6 +72,7 @@ extern "C" __global__ void apply_impulses(
     const int numBodies,
     const float strength)
 {
+    // Reserved for future velocity-kick node (removed from Gamma API for now).
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= numBodies)
         return;
@@ -133,3 +134,4 @@ extern "C" __global__ void reduce_centroid(
 }
 
 #include "barnes_hut_kernels.cu"
+#include "grid_field_kernels.cu"

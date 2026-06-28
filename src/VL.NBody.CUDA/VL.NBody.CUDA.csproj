@@ -7,7 +7,8 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <RootNamespace>VL.NBody.CUDA</RootNamespace>
     <AssemblyName>VL.NBody.CUDA</AssemblyName>
-    <OutputPath>..\..\lib\</OutputPath>
+    <OutputPath Condition="'$(NBODY_STAGING)' == '1'">..\..\artifacts\staging\</OutputPath>
+    <OutputPath Condition="'$(NBODY_STAGING)' != '1'">..\..\lib\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
   <ItemGroup>
@@ -19,13 +20,16 @@
     <EmbeddedResource Remove="_ref_cudacli\**" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="VL.Core" Version="2024.6.6" />
+    <PackageReference Include="VL.Core" Version="2025.7.2" />
     <PackageReference Include="Stride.Core.Mathematics" Version="4.2.1.2487" />
     <PackageReference Include="Stride.Graphics" Version="4.2.1.2487" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="kernels\nbody_kernels.cubin" Condition="Exists('kernels\nbody_kernels.cubin')" />
     <EmbeddedResource Include="kernels\nbody_kernels.ptx" Condition="Exists('kernels\nbody_kernels.ptx')" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\lib\bh_cub_sort.dll" Link="bh_cub_sort.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\lib\bh_cub_sort.dll')" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="VL.Core" />

@@ -4,17 +4,27 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler).
 
 ## Nodes (`NBody.CUDA`)
 
-| Node | Description |
-|------|-------------|
-| `NBodySimulation` | GPU simulation + `Positions Buffer` for Fuse |
-| `Positions Buffer` | Stride structured float4 buffer (zero-copy render) |
-| `Debug Readback` | Optional CPU spread (off by default) |
-| `SetBodies` | Upload pos / vel / mass spreads |
-| `Step` | `deltaTime`, `gravity`, `timeScale` |
-| `ApplyImpulses` | Velocity kicks + `impulseStrength` |
-| `GetPositions` | Readback spread (Fuse render bridge) |
-| `IsGpuReady` | CUDA + PTX initialized |
+| Node | Physics | Key pins |
+|------|---------|----------|
+| `NBodyAllPairsSimulation` | O(N²) direct forces | `Body Velocities`, `Softening` |
+| `NBodyBarnesHutSimulation` | LBVH Barnes–Hut | `Barnes Hut Theta`, `Barnes Hut Rebuild Interval` |
+| `NBodyGridFieldSimulation` | Uniform grid monopole | `Grid Resolution` (4–32 per axis) |
+| `NBodySimulation` | Legacy alias → all-pairs | Existing patches |
 
-Build: `scripts/build_nbody_ptx.ps1` then `dotnet build -c Release` → `lib/VL.NBody.CUDA.dll`
+Shared pins: `Graphics Device`, `Body Positions`, `Body Velocities`, `Body Masses`, `Load Bodies`, `Delta Time`, `Gravity`, `Time Scale`, `Positions Buffer`, `Debug Readback`.
 
-See `docs/gamma-integration.md` and `docs/PROJECT-BRIEF.md`.
+### Barnes Hut Theta
+Opening angle θ for tree traversal (0.5 = accurate, 1.0+ = faster, coarser approximations). Larger θ accepts bigger tree nodes as point masses → fewer interactions, less accurate forces. Does **not** change tree build resolution.
+
+### Barnes Hut Rebuild Interval
+Rebuild Morton/LBVH tree every N frames (1 = every frame). Skipped frames reuse the previous tree → much faster, positions can drift from optimal tree layout.
+
+### Grid Resolution
+Cells per axis (total = res³). Default 12 → 1728 cells. Lower = faster, more artifacts; higher = smoother, slower.
+
+## Removed (kept in CUDA for later)
+`ApplyImpulses` kernel (`apply_impulses` in `nbody_kernels.cu`) — per-body velocity kicks via spread + strength multiplier. Re-add as optional node when needed.
+
+Build: `scripts/build_deploy.ps1` → `lib/VL.NBody.CUDA.dll`
+
+Sandbox: `NBodyValidate --bench`, `--grid-stability`, `--motion`

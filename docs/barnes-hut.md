@@ -81,10 +81,13 @@ Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). 
 - [x] Automated validation `scripts/validate_physics.ps1`
 - [ ] User Gamma retest @ 50k + patch Average centroid
 
-### Phase 2
-- Impulses + softening in BH path
-- Tune θ / leaf size for 100k–500k
-- Optional: fuse tree build with render sync
+### Phase 2 (Phase A — fast BH)
+- [x] CUB radix Morton sort (`bh_cub_sort.dll` + static temp buffer)
+- [x] Parallel `bh_aggregate_pass` (log N GPU passes)
+- [x] Warp-stack `bh_calculate_forces_warp`
+- [x] Headless benchmark: `NBodyValidate --bench 50000 100000`
+- [ ] CUDA Graph capture for BH pipeline (deferred)
+- [ ] Tune θ / leaf size for 100k–500k
 
 ---
 

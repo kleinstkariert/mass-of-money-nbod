@@ -7,6 +7,20 @@ scripts\build_nbody_ptx.ps1
 dotnet build src\VL.NBody.CUDA\VL.NBody.CUDA.csproj -c Release
 ```
 
+`build_nbody_ptx.ps1` also builds `lib/bh_cub_sort.dll` (CUB Morton sort).
+
+**Deploy both DLLs** next to your Gamma package copy of `VL.NBody.CUDA.dll`:
+- `VL.NBody.CUDA.dll`
+- `bh_cub_sort.dll` (required for Barnes–Hut at 40k+; without it you get slow bitonic sort or BH fallback)
+
+After rebuild, quit Gamma and copy from `lib\`.
+
+**Benchmark (headless):**
+
+```powershell
+scripts\benchmark_bh.ps1 50000 100000
+```
+
 Quit Gamma before building (DLL lock).
 
 ## Register library
