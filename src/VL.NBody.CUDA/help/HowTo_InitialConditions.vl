@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Document xmlns:p="property" xmlns:r="reflection" Id="NBodyHelpInitial" LanguageVersion="2025.7.2" Version="0.128">
+  <NugetDependency Id="CoreLib" Location="VL.CoreLib" Version="2025.7.2" />
+  <NugetDependency Id="NBodyCuda" Location="VL.NBody.CUDA" Version="0.2.0-alpha" />
+  <Patch Id="HowToInitial">
+    <Canvas Id="Canvas" DefaultCategory="Help" CanvasType="FullCategory">
+      <!--
+
+  HOW TO — Random initial positions
+  ==================================
+
+  Built-in spreads (category NBody):
+
+    SphereSpread
+      • Count — number of bodies
+      • Center — Vector3 center of sphere
+      • Radius — sphere radius
+      • Seed — reproducible random
+      → Output: Spread&lt;Vector3&gt; positions (uniform inside ball)
+
+    TorusSpread
+      • Count, Center, Seed (same idea)
+      • Major Radius — distance from origin to tube centerline
+      • Minor Radius — tube thickness (donut radius)
+      → Output: uniform inside torus volume
+
+  VL.CoreLib alternatives (wire the same way):
+    • RandomSpread / RandomSpread (3d) — axis-aligned box
+    • GaussianSpread — normal distribution around center
+
+  Typical wiring:
+    SphereSpread → Body Positions
+    zero velocities spread → Body Velocities
+    mass spread → Body Masses
+    Load Bodies = true (once) → NBody*Simulation
+
+  Switch shapes by swapping the spread node; keep Count and Seed aligned
+  across positions, velocities, and masses.
+
+-->
+    </Canvas>
+  </Patch>
+</Document>

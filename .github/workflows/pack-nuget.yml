@@ -1,0 +1,23 @@
+name: Pack VL.NBody.CUDA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/nuget-package, master]
+    paths:
+      - 'src/VL.NBody.CUDA/**'
+      - 'deployment/VL.NBody.CUDA/**'
+      - 'scripts/pack_vl_nbody.ps1'
+
+jobs:
+  pack:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Note
+        run: |
+          echo "CUDA build requires local VS+nvcc. CI packs only if lib/ artifacts are committed or built in a self-hosted runner."
+          echo "Run scripts\build_deploy.ps1 and scripts\pack_vl_nbody.ps1 locally for full package."

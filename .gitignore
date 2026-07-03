@@ -6,6 +6,8 @@ build/
 lib/*.dll
 lib/*.pdb
 lib/*.xml
+lib/*.exp
+lib/*.lib
 *.exe
 *.dll
 *.pdb

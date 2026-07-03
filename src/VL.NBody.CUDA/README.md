@@ -8,8 +8,16 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler).
 |------|---------|----------|
 | `NBodyAllPairsSimulation` | O(N²) direct forces | `Body Velocities`, `Softening` |
 | `NBodyBarnesHutSimulation` | LBVH Barnes–Hut | `Barnes Hut Theta`, `Barnes Hut Rebuild Interval` |
-| `NBodyGridFieldSimulation` | Uniform grid monopole | `Grid Resolution` (4–32 per axis) |
+| `NBodyGridFieldSimulation` | Uniform grid monopole + near-field | `Grid Resolution` (4–32 per axis) |
 | `NBodySimulation` | Legacy alias → all-pairs | Existing patches |
+
+### Initial conditions
+
+| Node | Description |
+|------|-------------|
+| `SphereSpread` | Uniform random positions inside a sphere |
+| `TorusSpread` | Uniform random positions inside a torus (donut) |
+| `NBodyCsvLoader` | Load CSV datasets |
 
 Shared pins: `Graphics Device`, `Body Positions`, `Body Velocities`, `Body Masses`, `Load Bodies`, `Delta Time`, `Gravity`, `Time Scale`, `Positions Buffer`, `Debug Readback`.
 

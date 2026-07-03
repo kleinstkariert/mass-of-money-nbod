@@ -1,19 +1,25 @@
-<?xml version="1.0"?>
+<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://schemas.microsoft.com/packaging/2011/10/nuspec.xsd">
   <metadata>
     <id>VL.NBody.CUDA</id>
-    <version>0.1.0-alpha</version>
-    <title>VL.NBody.CUDA</title>
-    <authors>kleinstkariert</authors>
+    <version>0.2.0-alpha</version>
+    <title>VL.NBody.CUDA — GPU N-Body</title>
+    <authors>kleinstkariert, QUADRATURE</authors>
+    <owners>kleinstkariert</owners>
     <projectUrl>https://github.com/kleinstkariert/mass-of-money-nbod</projectUrl>
+    <repository type="git" url="https://github.com/kleinstkariert/mass-of-money-nbod" />
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
-    <description>N-body simulation nodes for vvvv gamma (Mass of Money / Schaufler).</description>
-    <tags>VL vvvv cuda nbody schaufler</tags>
+    <description>GPU CUDA N-body simulation for vvvv Gamma 7.2: all-pairs, Barnes–Hut LBVH, and grid-monopole physics nodes plus sphere/torus initial-condition spreads.</description>
+    <tags>VL vvvv gamma cuda nbody physics schaufler stride gpu</tags>
     <license type="expression">MIT</license>
     <readme>docs\README.md</readme>
+    <dependencies>
+      <dependency id="VL.Core" version="2025.7.2" exclude="Build,Analyzers" />
+    </dependencies>
   </metadata>
   <files>
-    <file src="lib\net8.0-windows8.0\VL.NBody.CUDA.dll" target="lib\net8.0-windows8.0\" />
+    <file src="lib\net8.0-windows\VL.NBody.CUDA.dll" target="lib\net8.0-windows\" />
+    <file src="runtimes\win-x64\native\bh_cub_sort.dll" target="runtimes\win-x64\native\" />
     <file src="VL.NBody.CUDA.vl" target="" />
     <file src="help\**" target="help\" />
     <file src="docs\README.md" target="docs\" />
