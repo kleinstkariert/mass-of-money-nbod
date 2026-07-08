@@ -50,6 +50,7 @@ Thumbs.db
 data/custom/*
 !data/custom/.gitkeep
 !data/custom/README.md
+!data/custom/200kPosbasedOnForbesGeoSimulated.csv
 
 # Secrets
 .env
