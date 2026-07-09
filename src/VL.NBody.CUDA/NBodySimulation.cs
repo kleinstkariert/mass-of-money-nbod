@@ -30,6 +30,140 @@ static class NBodySimulationDriver
         int barnesHutRebuildInterval,
         int gridResolution)
     {
+        UpdateCore(
+            solver, physicsMode,
+            out isGpuReady, out bodyCount, out positions, out positionsBuffer,
+            out initError, out deviceInfo, out positionAverage, out cornerBias,
+            graphicsDevice, deltaTime, gravity, timeScale,
+            bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
+            softening, barnesHutTheta, barnesHutRebuildInterval, gridResolution,
+            stepSimulation: true);
+    }
+
+    public static void UpdateGridField(
+        CudaNBodySolver solver,
+        out bool isGpuReady,
+        out int bodyCount,
+        out Spread<Vector3> positions,
+        out Stride.Graphics.Buffer? positionsBuffer,
+        out Stride.Graphics.Buffer? clusterCentersBuffer,
+        out Stride.Graphics.Buffer? clusterDensitiesBuffer,
+        out int clusterCount,
+        out int occupiedGridCells,
+        out int maxCellParticleCount,
+        out int effectiveClusterGridResolution,
+        out Spread<Vector3> clusterCenters,
+        out Spread<float> clusterDensities,
+        out string initError,
+        out string deviceInfo,
+        out Vector3 positionAverage,
+        out float cornerBias,
+        GraphicsDevice graphicsDevice,
+        float deltaTime,
+        float gravity,
+        float timeScale,
+        Spread<Vector3> bodyPositions,
+        Spread<Vector3> bodyVelocities,
+        Spread<float> bodyMasses,
+        bool loadBodies,
+        bool enabled,
+        bool debugReadback,
+        float softening,
+        int gridResolution,
+        int clusterDensityThreshold,
+        int clusterGridResolution)
+    {
+        clusterCenters = Spread.Create<Vector3>();
+        clusterDensities = Spread.Create<float>();
+        var effectiveClusterGrid = ResolveClusterGridResolution(
+            gridResolution, clusterGridResolution, clusterDensityThreshold);
+        solver.GridClusterDensityThreshold = clusterDensityThreshold;
+        solver.GridClusterGridResolution = effectiveClusterGrid;
+
+        UpdateCore(
+            solver, NBodyPhysicsMode.GridMonopole,
+            out isGpuReady, out bodyCount, out positions, out positionsBuffer,
+            out initError, out deviceInfo, out positionAverage, out cornerBias,
+            graphicsDevice, deltaTime, gravity, timeScale,
+            bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
+            softening, barnesHutTheta: 1f, barnesHutRebuildInterval: 4, gridResolution,
+            stepSimulation: enabled);
+
+        clusterCentersBuffer = null;
+        clusterDensitiesBuffer = null;
+        clusterCount = 0;
+        occupiedGridCells = 0;
+        maxCellParticleCount = 0;
+        effectiveClusterGridResolution = effectiveClusterGrid;
+
+        if (!isGpuReady || bodyCount == 0)
+            return;
+
+        occupiedGridCells = solver.OccupiedGridCells;
+        maxCellParticleCount = solver.MaxCellParticleCount;
+        clusterCount = solver.ClusterCount;
+
+        if (enabled && clusterDensityThreshold > 0 && clusterCount > 0)
+            solver.SyncClusterBuffers();
+
+        clusterCentersBuffer = solver.ClusterCentersBuffer;
+        clusterDensitiesBuffer = solver.ClusterDensitiesBuffer;
+        clusterCount = solver.ClusterCount;
+        occupiedGridCells = solver.OccupiedGridCells;
+        maxCellParticleCount = solver.MaxCellParticleCount;
+
+        if (debugReadback && clusterCount > 0)
+        {
+            clusterCenters = solver.DownloadClusterCenters();
+            clusterDensities = solver.DownloadClusterDensities();
+        }
+
+        if (clusterDensityThreshold > 0)
+        {
+            deviceInfo = $"{deviceInfo} | clusterG={effectiveClusterGridResolution} cells={occupiedGridCells} maxN={maxCellParticleCount} clusters={clusterCount}";
+        }
+    }
+
+    /// <summary>
+    /// VL passes 0 for unconnected int pins (ignores C# defaults). When cluster detection is on,
+    /// 0 means auto: use at least 24, or physics grid if higher.
+    /// </summary>
+    internal static int ResolveClusterGridResolution(
+        int gridResolution, int clusterGridResolution, int clusterDensityThreshold)
+    {
+        if (clusterDensityThreshold <= 0)
+            return 0;
+        if (clusterGridResolution > 0)
+            return Math.Clamp(clusterGridResolution, 4, 32);
+        return Math.Clamp(Math.Max(gridResolution, 24), 4, 32);
+    }
+
+    static void UpdateCore(
+        CudaNBodySolver solver,
+        NBodyPhysicsMode physicsMode,
+        out bool isGpuReady,
+        out int bodyCount,
+        out Spread<Vector3> positions,
+        out Stride.Graphics.Buffer? positionsBuffer,
+        out string initError,
+        out string deviceInfo,
+        out Vector3 positionAverage,
+        out float cornerBias,
+        GraphicsDevice graphicsDevice,
+        float deltaTime,
+        float gravity,
+        float timeScale,
+        Spread<Vector3> bodyPositions,
+        Spread<Vector3> bodyVelocities,
+        Spread<float> bodyMasses,
+        bool loadBodies,
+        bool debugReadback,
+        float softening,
+        float barnesHutTheta,
+        int barnesHutRebuildInterval,
+        int gridResolution,
+        bool stepSimulation)
+    {
         positions = Spread.Create<Vector3>();
         positionsBuffer = null;
         bodyCount = solver.BodyCount;
@@ -85,7 +219,9 @@ static class NBodySimulationDriver
                 catch (Exception ex) { initError = CombineErrors(initError, $"Grid alloc failed: {ex.Message}"); }
             }
 
-            solver.Step(deltaTime, gravity, timeScale, softening);
+            if (stepSimulation)
+                solver.Step(deltaTime, gravity, timeScale, softening);
+
             solver.SyncRenderBuffer();
             positionsBuffer = solver.PositionsBuffer;
             positionAverage = solver.ComputeMassCentroid();
@@ -228,6 +364,14 @@ public sealed class NBodyGridFieldSimulation : IDisposable
         out int bodyCount,
         out Spread<Vector3> positions,
         out Stride.Graphics.Buffer? positionsBuffer,
+        out Stride.Graphics.Buffer? clusterCentersBuffer,
+        out Stride.Graphics.Buffer? clusterDensitiesBuffer,
+        out int clusterCount,
+        out int occupiedGridCells,
+        out int maxCellParticleCount,
+        out int effectiveClusterGridResolution,
+        out Spread<Vector3> clusterCenters,
+        out Spread<float> clusterDensities,
         out string initError,
         out string deviceInfo,
         out Vector3 positionAverage,
@@ -240,17 +384,23 @@ public sealed class NBodyGridFieldSimulation : IDisposable
         Spread<Vector3> bodyVelocities,
         Spread<float> bodyMasses,
         bool loadBodies,
+        bool enabled = true,
         bool debugReadback = false,
         float softening = 2f,
-        int gridResolution = 12)
+        int gridResolution = 12,
+        int clusterDensityThreshold = 0,
+        int clusterGridResolution = 24)
     {
-        NBodySimulationDriver.Update(
-            solver, NBodyPhysicsMode.GridMonopole,
+        NBodySimulationDriver.UpdateGridField(
+            solver,
             out isGpuReady, out bodyCount, out positions, out positionsBuffer,
+            out clusterCentersBuffer, out clusterDensitiesBuffer, out clusterCount,
+            out occupiedGridCells, out maxCellParticleCount, out effectiveClusterGridResolution,
+            out clusterCenters, out clusterDensities,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
             graphicsDevice, deltaTime, gravity, timeScale,
-            bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
-            softening, barnesHutTheta: 1f, barnesHutRebuildInterval: 4, gridResolution);
+            bodyPositions, bodyVelocities, bodyMasses, loadBodies, enabled, debugReadback,
+            softening, gridResolution, clusterDensityThreshold, clusterGridResolution);
     }
 
     public void Dispose() => solver.Dispose();

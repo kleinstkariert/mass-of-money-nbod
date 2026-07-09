@@ -62,8 +62,8 @@ extern "C" __global__ void grid_clear_cells(
 extern "C" __global__ void grid_accumulate_cells(
     const float4* __restrict__ pos,
     const int numBodies,
-    const float4 boundsMin,
-    const float4 boundsMax,
+    const float4* __restrict__ boundsMin,
+    const float4* __restrict__ boundsMax,
     const int gridRes,
     float* __restrict__ cellMass,
     float* __restrict__ cellMomX,
@@ -79,8 +79,10 @@ extern "C" __global__ void grid_accumulate_cells(
 
     const float4 p = pos[i];
     const float m = fmaxf(p.w, 1e-6f);
-    const float3 mn = make_float3(boundsMin.x, boundsMin.y, boundsMin.z);
-    const float3 mx = make_float3(boundsMax.x, boundsMax.y, boundsMax.z);
+    const float4 bmin = *boundsMin;
+    const float4 bmax = *boundsMax;
+    const float3 mn = make_float3(bmin.x, bmin.y, bmin.z);
+    const float3 mx = make_float3(bmax.x, bmax.y, bmax.z);
     const float3 ext = make_float3(mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
 
     const float nx = (ext.x > 0.f) ? (p.x - mn.x) / ext.x : 0.5f;
@@ -235,4 +237,111 @@ extern "C" __global__ void __launch_bounds__(256, 4) grid_cell_forces(
     }
 
     acc[i] = make_float4(a.x, a.y, a.z, 0.f);
+}
+
+extern "C" __global__ void grid_clear_cluster_cells(
+    float* __restrict__ cellMass,
+    float* __restrict__ cellMomX,
+    float* __restrict__ cellMomY,
+    float* __restrict__ cellMomZ,
+    unsigned int* __restrict__ cellCount,
+    const int nCells)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= nCells)
+        return;
+    cellMass[i] = 0.f;
+    cellMomX[i] = 0.f;
+    cellMomY[i] = 0.f;
+    cellMomZ[i] = 0.f;
+    cellCount[i] = 0u;
+}
+
+extern "C" __global__ void grid_accumulate_cluster_cells(
+    const float4* __restrict__ pos,
+    const int numBodies,
+    const float4* __restrict__ boundsMin,
+    const float4* __restrict__ boundsMax,
+    const int gridRes,
+    float* __restrict__ cellMass,
+    float* __restrict__ cellMomX,
+    float* __restrict__ cellMomY,
+    float* __restrict__ cellMomZ,
+    unsigned int* __restrict__ cellCount)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= numBodies)
+        return;
+
+    const float4 p = pos[i];
+    const float m = fmaxf(p.w, 1e-6f);
+    const float4 bmin = *boundsMin;
+    const float4 bmax = *boundsMax;
+    const float3 mn = make_float3(bmin.x, bmin.y, bmin.z);
+    const float3 mx = make_float3(bmax.x, bmax.y, bmax.z);
+    const float3 ext = make_float3(mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
+
+    const float nx = (ext.x > 0.f) ? (p.x - mn.x) / ext.x : 0.5f;
+    const float ny = (ext.y > 0.f) ? (p.y - mn.y) / ext.y : 0.5f;
+    const float nz = (ext.z > 0.f) ? (p.z - mn.z) / ext.z : 0.5f;
+
+    const int g = gridRes;
+    const int ix = min(g - 1, max(0, (int)(nx * (float)g)));
+    const int iy = min(g - 1, max(0, (int)(ny * (float)g)));
+    const int iz = min(g - 1, max(0, (int)(nz * (float)g)));
+    const int cell = grid_cell_index(g, ix, iy, iz);
+
+    atomicAdd(&cellMass[cell], m);
+    atomicAdd(&cellMomX[cell], m * p.x);
+    atomicAdd(&cellMomY[cell], m * p.y);
+    atomicAdd(&cellMomZ[cell], m * p.z);
+    atomicAdd(&cellCount[cell], 1u);
+}
+
+extern "C" __global__ void grid_clear_cluster_count(unsigned int* __restrict__ clusterOutCount)
+{
+    if (blockIdx.x == 0 && threadIdx.x == 0)
+        *clusterOutCount = 0u;
+}
+
+extern "C" __global__ void grid_extract_clusters(
+    const float* __restrict__ cellMass,
+    const float* __restrict__ cellMomX,
+    const float* __restrict__ cellMomY,
+    const float* __restrict__ cellMomZ,
+    const unsigned int* __restrict__ cellCount,
+    const int nCells,
+    const unsigned int minCount,
+    float* __restrict__ clusterCenters,
+    float* __restrict__ clusterDensity,
+    unsigned int* __restrict__ clusterOutCount,
+    unsigned int* __restrict__ occupiedCellsOut,
+    unsigned int* __restrict__ maxCellCountOut)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= nCells)
+        return;
+
+    const unsigned int cnt = cellCount[i];
+    if (cnt > 0u)
+    {
+        if (occupiedCellsOut != nullptr)
+            atomicAdd(occupiedCellsOut, 1u);
+        if (maxCellCountOut != nullptr)
+            atomicMax(maxCellCountOut, cnt);
+    }
+
+    if (cnt < minCount)
+        return;
+
+    const float cm = cellMass[i];
+    if (cm <= 1e-12f)
+        return;
+
+    const unsigned int outIdx = atomicAdd(clusterOutCount, 1u);
+    const float invM = 1.f / cm;
+    clusterCenters[outIdx * 3 + 0] = cellMomX[i] * invM;
+    clusterCenters[outIdx * 3 + 1] = cellMomY[i] * invM;
+    clusterCenters[outIdx * 3 + 2] = cellMomZ[i] * invM;
+    clusterDensity[outIdx] = (float)cnt;
 }

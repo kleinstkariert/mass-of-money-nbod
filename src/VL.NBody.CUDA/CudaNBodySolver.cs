@@ -26,12 +26,16 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint centroidPartial;
     int centroidBlocks;
     CudaInteropRenderBuffer? renderBuffer;
+    CudaInteropRenderBuffer? clusterCentersRenderBuffer;
+    CudaInteropFloatBuffer? clusterDensityRenderBuffer;
     GraphicsDevice? renderDevice;
     int bodyCount;
     int deviceIndex;
     float4[] hostPos = [];
     float4[] hostVel = [];
     Vector3[] hostRender = [];
+    Vector3[] hostClusterCenters = [];
+    float[] hostClusterDensities = [];
     bool ready;
     bool kernelsLoaded;
     bool ownsContext;
@@ -44,6 +48,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
     float barnesHutTheta = BarnesHutSolver.DefaultTheta;
     int barnesHutRebuildInterval = 4;
     int gridFieldResolution = GridFieldSolver.DefaultGridRes;
+    int gridClusterDensityThreshold;
+    int gridClusterGridResolution;
     Vector3 initialCentroid;
     Vector3 cornerDirection;
     readonly GCHandle[] launchArgHandles = new GCHandle[16];
@@ -58,6 +64,11 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public string PhysicsPath => physicsPath;
     public int BodyCount => bodyCount;
     public Stride.Graphics.Buffer? PositionsBuffer => renderBuffer?.StrideBuffer;
+    public Stride.Graphics.Buffer? ClusterCentersBuffer => clusterCentersRenderBuffer?.StrideBuffer;
+    public Stride.Graphics.Buffer? ClusterDensitiesBuffer => clusterDensityRenderBuffer?.StrideBuffer;
+    public int ClusterCount => gridField?.LastClusterCount ?? 0;
+    public int OccupiedGridCells => gridField?.LastOccupiedCells ?? 0;
+    public int MaxCellParticleCount => gridField?.LastMaxCellCount ?? 0;
 
     public void ForceAllPairsOnly(bool enabled)
         => physicsMode = enabled ? NBodyPhysicsMode.AllPairs : physicsMode;
@@ -99,6 +110,20 @@ sealed unsafe class CudaNBodySolver : IDisposable
             gridFieldResolution = Math.Clamp(value, 4, 32);
             gridField?.SetGridResolution(gridFieldResolution);
         }
+    }
+
+    /// <summary>Min particles per grid cell to emit a cluster center (0 = disabled).</summary>
+    public int GridClusterDensityThreshold
+    {
+        get => gridClusterDensityThreshold;
+        set => gridClusterDensityThreshold = Math.Max(0, value);
+    }
+
+    /// <summary>Finer grid for cluster detection only (0 = same as physics grid). Can exceed Grid Resolution.</summary>
+    public int GridClusterGridResolution
+    {
+        get => gridClusterGridResolution;
+        set => gridClusterGridResolution = Math.Max(0, value);
     }
 
     public void ResetToInitialState()
@@ -460,7 +485,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
                 try
                 {
                     gridField.SetGridResolution(gridFieldResolution);
-                    gridField.CalculateForces(posDevice, accDevice, bodyCount, gravity, softening);
+                    gridField.CalculateForces(posDevice, accDevice, bodyCount, gravity, softening,
+                        gridClusterDensityThreshold, gridClusterGridResolution);
                     physicsPath = $"grid-monopole/G{gridField.GridResolution}";
                 }
                 catch (Exception ex)
@@ -642,6 +668,125 @@ sealed unsafe class CudaNBodySolver : IDisposable
         }
     }
 
+    /// <summary>Upload dense grid-cell cluster centers/densities into Stride GPU buffers.</summary>
+    public void SyncClusterBuffers()
+    {
+        if (gridField == null || renderDevice == null || gridClusterDensityThreshold <= 0)
+            return;
+
+        var clusterCount = Math.Max(0, gridField.LastClusterCount);
+        if (clusterCount == 0)
+            return;
+
+        var maxClusters = gridField.MaxClusters;
+        if (maxClusters <= 0 || gridField.ClusterCentersDevice == 0)
+            return;
+
+        try
+        {
+            EnsureContext();
+
+            clusterCentersRenderBuffer ??= new CudaInteropRenderBuffer();
+            clusterDensityRenderBuffer ??= new CudaInteropFloatBuffer();
+            clusterCentersRenderBuffer.Ensure(renderDevice, maxClusters, EnsureContext);
+            clusterDensityRenderBuffer.Ensure(renderDevice, maxClusters, EnsureContext);
+
+            var centerBytes = clusterCount * Float3Bytes;
+            var densityBytes = clusterCount * sizeof(float);
+
+            var centersCopied = clusterCentersRenderBuffer.UsesGpuInterop
+                && clusterCentersRenderBuffer.TryCopyDeviceToD3D(
+                    renderDevice, gridField.ClusterCentersDevice, centerBytes, EnsureContext, out _);
+
+            if (!centersCopied)
+            {
+                if (hostClusterCenters.Length < clusterCount)
+                    hostClusterCenters = new Vector3[clusterCount];
+
+                fixed (Vector3* host = hostClusterCenters)
+                {
+                    CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                        (nint)host, gridField.ClusterCentersDevice, (ulong)centerBytes));
+                }
+
+                clusterCentersRenderBuffer.UploadCpu(renderDevice, hostClusterCenters, clusterCount);
+            }
+
+            var densitiesCopied = clusterDensityRenderBuffer.UsesGpuInterop
+                && clusterDensityRenderBuffer.TryCopyDeviceToD3D(
+                    renderDevice, gridField.ClusterDensityDevice, densityBytes, EnsureContext);
+
+            if (!densitiesCopied)
+            {
+                if (hostClusterDensities.Length < clusterCount)
+                    hostClusterDensities = new float[clusterCount];
+
+                fixed (float* host = hostClusterDensities)
+                {
+                    CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                        (nint)host, gridField.ClusterDensityDevice, (ulong)densityBytes));
+                }
+
+                clusterDensityRenderBuffer.UploadCpu(renderDevice, hostClusterDensities, clusterCount);
+            }
+        }
+        catch (Exception ex)
+        {
+            lastError = CombineErrors(lastError, ex.Message);
+        }
+    }
+
+    public Spread<Vector3> DownloadClusterCenters()
+    {
+        var count = gridField?.LastClusterCount ?? 0;
+        if (!ready || count <= 0 || gridField?.ClusterCentersDevice == 0)
+            return Spread.Create<Vector3>();
+
+        EnsureContext();
+        if (hostClusterCenters.Length < count)
+            hostClusterCenters = new Vector3[count];
+
+        fixed (Vector3* host = hostClusterCenters)
+        {
+            CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                (nint)host, gridField!.ClusterCentersDevice, (ulong)(count * Float3Bytes)));
+        }
+
+        var builder = new SpreadBuilder<Vector3>(count);
+        for (var i = 0; i < count; i++)
+            builder.Add(hostClusterCenters[i]);
+        return builder.ToSpread();
+    }
+
+    public Spread<float> DownloadClusterDensities()
+    {
+        var count = gridField?.LastClusterCount ?? 0;
+        if (!ready || count <= 0 || gridField?.ClusterDensityDevice == 0)
+            return Spread.Create<float>();
+
+        EnsureContext();
+        if (hostClusterDensities.Length < count)
+            hostClusterDensities = new float[count];
+
+        fixed (float* host = hostClusterDensities)
+        {
+            CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                (nint)host, gridField!.ClusterDensityDevice, (ulong)(count * sizeof(float))));
+        }
+
+        var builder = new SpreadBuilder<float>(count);
+        for (var i = 0; i < count; i++)
+            builder.Add(hostClusterDensities[i]);
+        return builder.ToSpread();
+    }
+
+    static string CombineErrors(string a, string b)
+    {
+        if (string.IsNullOrEmpty(a)) return b;
+        if (string.IsNullOrEmpty(b)) return a;
+        return $"{a} | {b}";
+    }
+
     void Launch(nint kernel, uint gridX, uint blockX, uint sharedBytes, params object[] args)
     {
         var n = args.Length;
@@ -727,6 +872,10 @@ sealed unsafe class CudaNBodySolver : IDisposable
     {
         renderBuffer?.Dispose();
         renderBuffer = null;
+        clusterCentersRenderBuffer?.Dispose();
+        clusterCentersRenderBuffer = null;
+        clusterDensityRenderBuffer?.Dispose();
+        clusterDensityRenderBuffer = null;
 
         if (renderPackDevice != 0) CudaDriver.cuMemFree_v2(renderPackDevice);
         if (centroidPartial != 0) CudaDriver.cuMemFree_v2(centroidPartial);

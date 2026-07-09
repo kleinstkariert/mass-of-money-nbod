@@ -70,7 +70,6 @@ sealed class StrideRenderBuffer : IDisposable
         if (commandList == null || strideBuffer == null)
             return false;
 
-        graphicsDevice.Begin();
         try
         {
             strideBuffer.SetData(commandList, new ReadOnlySpan<Vector3>(positions, 0, count), 0);
@@ -79,10 +78,6 @@ sealed class StrideRenderBuffer : IDisposable
         catch
         {
             return false;
-        }
-        finally
-        {
-            graphicsDevice.End();
         }
     }
 

@@ -3135,8 +3135,8 @@ $L__BB21_2:
 .visible .entry grid_accumulate_cells(
 	.param .u64 grid_accumulate_cells_param_0,
 	.param .u32 grid_accumulate_cells_param_1,
-	.param .align 16 .b8 grid_accumulate_cells_param_2[16],
-	.param .align 16 .b8 grid_accumulate_cells_param_3[16],
+	.param .u64 grid_accumulate_cells_param_2,
+	.param .u64 grid_accumulate_cells_param_3,
 	.param .u32 grid_accumulate_cells_param_4,
 	.param .u64 grid_accumulate_cells_param_5,
 	.param .u64 grid_accumulate_cells_param_6,
@@ -3148,27 +3148,23 @@ $L__BB21_2:
 )
 {
 	.reg .pred 	%p<6>;
-	.reg .f32 	%f<51>;
-	.reg .b32 	%r<30>;
-	.reg .b64 	%rd<29>;
+	.reg .f32 	%f<55>;
+	.reg .b32 	%r<22>;
+	.reg .b64 	%rd<34>;
 
 
-	ld.param.u64 	%rd1, [grid_accumulate_cells_param_0];
+	ld.param.u64 	%rd2, [grid_accumulate_cells_param_0];
 	ld.param.u32 	%r5, [grid_accumulate_cells_param_1];
+	ld.param.u64 	%rd3, [grid_accumulate_cells_param_2];
+	ld.param.u64 	%rd4, [grid_accumulate_cells_param_3];
 	ld.param.u32 	%r4, [grid_accumulate_cells_param_4];
-	ld.param.u64 	%rd2, [grid_accumulate_cells_param_5];
-	ld.param.u64 	%rd3, [grid_accumulate_cells_param_6];
-	ld.param.u64 	%rd4, [grid_accumulate_cells_param_7];
-	ld.param.u64 	%rd5, [grid_accumulate_cells_param_8];
-	ld.param.u64 	%rd6, [grid_accumulate_cells_param_9];
-	ld.param.u64 	%rd7, [grid_accumulate_cells_param_10];
-	ld.param.u64 	%rd8, [grid_accumulate_cells_param_11];
-	ld.param.f32 	%f23, [grid_accumulate_cells_param_3+8];
-	ld.param.f32 	%f22, [grid_accumulate_cells_param_3+4];
-	ld.param.f32 	%f21, [grid_accumulate_cells_param_3];
-	ld.param.f32 	%f19, [grid_accumulate_cells_param_2+8];
-	ld.param.f32 	%f18, [grid_accumulate_cells_param_2+4];
-	ld.param.f32 	%f17, [grid_accumulate_cells_param_2];
+	ld.param.u64 	%rd5, [grid_accumulate_cells_param_5];
+	ld.param.u64 	%rd6, [grid_accumulate_cells_param_6];
+	ld.param.u64 	%rd7, [grid_accumulate_cells_param_7];
+	ld.param.u64 	%rd8, [grid_accumulate_cells_param_8];
+	ld.param.u64 	%rd9, [grid_accumulate_cells_param_9];
+	ld.param.u64 	%rd10, [grid_accumulate_cells_param_10];
+	ld.param.u64 	%rd11, [grid_accumulate_cells_param_11];
 	mov.u32 	%r6, %ctaid.x;
 	mov.u32 	%r7, %ntid.x;
 	mov.u32 	%r8, %tid.x;
@@ -3176,87 +3172,92 @@ $L__BB21_2:
 	setp.ge.s32 	%p1, %r1, %r5;
 	@%p1 bra 	$L__BB22_9;
 
-	cvta.to.global.u64 	%rd9, %rd1;
-	mul.wide.s32 	%rd10, %r1, 16;
-	add.s64 	%rd11, %rd9, %rd10;
-	ld.global.nc.v4.f32 	{%f26, %f27, %f28, %f29}, [%rd11];
-	sub.f32 	%f6, %f21, %f17;
-	sub.f32 	%f8, %f22, %f18;
-	sub.f32 	%f10, %f23, %f19;
-	setp.leu.f32 	%p2, %f6, 0f00000000;
-	mov.f32 	%f49, 0f3F000000;
-	mov.f32 	%f48, %f49;
+	cvta.to.global.u64 	%rd12, %rd2;
+	cvt.s64.s32 	%rd1, %r1;
+	mul.wide.s32 	%rd13, %r1, 16;
+	add.s64 	%rd14, %rd12, %rd13;
+	ld.global.nc.v4.f32 	{%f19, %f20, %f21, %f22}, [%rd14];
+	cvta.to.global.u64 	%rd15, %rd3;
+	ld.global.nc.v4.f32 	{%f23, %f24, %f25, %f26}, [%rd15];
+	cvta.to.global.u64 	%rd16, %rd4;
+	ld.global.nc.v4.f32 	{%f27, %f28, %f29, %f30}, [%rd16];
+	sub.f32 	%f9, %f27, %f23;
+	sub.f32 	%f10, %f28, %f24;
+	sub.f32 	%f11, %f29, %f25;
+	setp.leu.f32 	%p2, %f9, 0f00000000;
+	mov.f32 	%f53, 0f3F000000;
+	mov.f32 	%f52, %f53;
 	@%p2 bra 	$L__BB22_3;
 
-	sub.f32 	%f30, %f26, %f17;
-	div.rn.f32 	%f48, %f30, %f6;
+	sub.f32 	%f34, %f19, %f23;
+	div.rn.f32 	%f52, %f34, %f9;
 
 $L__BB22_3:
-	setp.leu.f32 	%p3, %f8, 0f00000000;
+	setp.leu.f32 	%p3, %f10, 0f00000000;
 	@%p3 bra 	$L__BB22_5;
 
-	sub.f32 	%f32, %f27, %f18;
-	div.rn.f32 	%f49, %f32, %f8;
+	sub.f32 	%f36, %f20, %f24;
+	div.rn.f32 	%f53, %f36, %f10;
 
 $L__BB22_5:
-	setp.leu.f32 	%p4, %f10, 0f00000000;
-	mov.f32 	%f50, 0f3F000000;
+	setp.leu.f32 	%p4, %f11, 0f00000000;
+	mov.f32 	%f54, 0f3F000000;
 	@%p4 bra 	$L__BB22_7;
 
-	sub.f32 	%f34, %f28, %f19;
-	div.rn.f32 	%f50, %f34, %f10;
+	sub.f32 	%f38, %f21, %f25;
+	div.rn.f32 	%f54, %f38, %f11;
 
 $L__BB22_7:
-	mov.f32 	%f35, 0f358637BD;
-	max.f32 	%f36, %f29, %f35;
-	cvt.rn.f32.s32 	%f37, %r4;
-	mul.f32 	%f38, %f48, %f37;
-	cvt.rzi.s32.f32 	%r9, %f38;
+	mov.f32 	%f39, 0f358637BD;
+	max.f32 	%f40, %f22, %f39;
+	cvt.rn.f32.s32 	%f41, %r4;
+	mul.f32 	%f42, %f52, %f41;
+	cvt.rzi.s32.f32 	%r9, %f42;
 	max.s32 	%r10, %r9, 0;
 	add.s32 	%r11, %r4, -1;
 	min.s32 	%r12, %r11, %r10;
-	mul.f32 	%f39, %f49, %f37;
-	cvt.rzi.s32.f32 	%r13, %f39;
+	mul.f32 	%f43, %f53, %f41;
+	cvt.rzi.s32.f32 	%r13, %f43;
 	max.s32 	%r14, %r13, 0;
 	min.s32 	%r15, %r11, %r14;
-	mul.f32 	%f40, %f50, %f37;
-	cvt.rzi.s32.f32 	%r16, %f40;
+	mul.f32 	%f44, %f54, %f41;
+	cvt.rzi.s32.f32 	%r16, %f44;
 	max.s32 	%r17, %r16, 0;
 	min.s32 	%r18, %r11, %r17;
 	mad.lo.s32 	%r19, %r18, %r4, %r15;
 	mad.lo.s32 	%r2, %r19, %r4, %r12;
-	cvta.to.global.u64 	%rd12, %rd6;
-	mul.wide.s32 	%rd13, %r1, 4;
-	add.s64 	%rd14, %rd12, %rd13;
-	st.global.u32 	[%rd14], %r2;
-	cvta.to.global.u64 	%rd15, %rd2;
-	mul.wide.s32 	%rd16, %r2, 4;
-	add.s64 	%rd17, %rd15, %rd16;
-	atom.global.add.f32 	%f41, [%rd17], %f36;
-	cvta.to.global.u64 	%rd18, %rd3;
-	add.s64 	%rd19, %rd18, %rd16;
-	mul.f32 	%f42, %f36, %f26;
-	atom.global.add.f32 	%f43, [%rd19], %f42;
-	cvta.to.global.u64 	%rd20, %rd4;
-	add.s64 	%rd21, %rd20, %rd16;
-	mul.f32 	%f44, %f36, %f27;
-	atom.global.add.f32 	%f45, [%rd21], %f44;
-	cvta.to.global.u64 	%rd22, %rd5;
-	add.s64 	%rd23, %rd22, %rd16;
-	mul.f32 	%f46, %f36, %f28;
-	atom.global.add.f32 	%f47, [%rd23], %f46;
-	cvta.to.global.u64 	%rd24, %rd7;
-	add.s64 	%rd25, %rd24, %rd16;
-	atom.global.add.u32 	%r3, [%rd25], 1;
+	cvta.to.global.u64 	%rd17, %rd9;
+	shl.b64 	%rd18, %rd1, 2;
+	add.s64 	%rd19, %rd17, %rd18;
+	st.global.u32 	[%rd19], %r2;
+	cvta.to.global.u64 	%rd20, %rd5;
+	mul.wide.s32 	%rd21, %r2, 4;
+	add.s64 	%rd22, %rd20, %rd21;
+	atom.global.add.f32 	%f45, [%rd22], %f40;
+	cvta.to.global.u64 	%rd23, %rd6;
+	add.s64 	%rd24, %rd23, %rd21;
+	mul.f32 	%f46, %f40, %f19;
+	atom.global.add.f32 	%f47, [%rd24], %f46;
+	cvta.to.global.u64 	%rd25, %rd7;
+	add.s64 	%rd26, %rd25, %rd21;
+	mul.f32 	%f48, %f40, %f20;
+	atom.global.add.f32 	%f49, [%rd26], %f48;
+	cvta.to.global.u64 	%rd27, %rd8;
+	add.s64 	%rd28, %rd27, %rd21;
+	mul.f32 	%f50, %f40, %f21;
+	atom.global.add.f32 	%f51, [%rd28], %f50;
+	cvta.to.global.u64 	%rd29, %rd10;
+	add.s64 	%rd30, %rd29, %rd21;
+	atom.global.add.u32 	%r3, [%rd30], 1;
 	setp.gt.u32 	%p5, %r3, 63;
 	@%p5 bra 	$L__BB22_9;
 
-	shl.b32 	%r24, %r2, 6;
-	add.s32 	%r25, %r24, %r3;
-	cvta.to.global.u64 	%rd26, %rd8;
-	mul.wide.s32 	%rd27, %r25, 4;
-	add.s64 	%rd28, %rd26, %rd27;
-	st.global.u32 	[%rd28], %r1;
+	shl.b32 	%r20, %r2, 6;
+	add.s32 	%r21, %r20, %r3;
+	cvta.to.global.u64 	%rd31, %rd11;
+	mul.wide.s32 	%rd32, %r21, 4;
+	add.s64 	%rd33, %rd31, %rd32;
+	st.global.u32 	[%rd33], %r1;
 
 $L__BB22_9:
 	ret;
@@ -3883,6 +3884,306 @@ $L__BB23_55:
 	st.global.v4.f32 	[%rd78], {%f374, %f375, %f376, %f358};
 
 $L__BB23_56:
+	ret;
+
+}
+	// .globl	grid_clear_cluster_cells
+.visible .entry grid_clear_cluster_cells(
+	.param .u64 grid_clear_cluster_cells_param_0,
+	.param .u64 grid_clear_cluster_cells_param_1,
+	.param .u64 grid_clear_cluster_cells_param_2,
+	.param .u64 grid_clear_cluster_cells_param_3,
+	.param .u64 grid_clear_cluster_cells_param_4,
+	.param .u32 grid_clear_cluster_cells_param_5
+)
+{
+	.reg .pred 	%p<2>;
+	.reg .b32 	%r<7>;
+	.reg .b64 	%rd<17>;
+
+
+	ld.param.u64 	%rd1, [grid_clear_cluster_cells_param_0];
+	ld.param.u64 	%rd2, [grid_clear_cluster_cells_param_1];
+	ld.param.u64 	%rd3, [grid_clear_cluster_cells_param_2];
+	ld.param.u64 	%rd4, [grid_clear_cluster_cells_param_3];
+	ld.param.u64 	%rd5, [grid_clear_cluster_cells_param_4];
+	ld.param.u32 	%r2, [grid_clear_cluster_cells_param_5];
+	mov.u32 	%r3, %ctaid.x;
+	mov.u32 	%r4, %ntid.x;
+	mov.u32 	%r5, %tid.x;
+	mad.lo.s32 	%r1, %r3, %r4, %r5;
+	setp.ge.s32 	%p1, %r1, %r2;
+	@%p1 bra 	$L__BB24_2;
+
+	cvta.to.global.u64 	%rd6, %rd1;
+	mul.wide.s32 	%rd7, %r1, 4;
+	add.s64 	%rd8, %rd6, %rd7;
+	mov.u32 	%r6, 0;
+	st.global.u32 	[%rd8], %r6;
+	cvta.to.global.u64 	%rd9, %rd2;
+	add.s64 	%rd10, %rd9, %rd7;
+	st.global.u32 	[%rd10], %r6;
+	cvta.to.global.u64 	%rd11, %rd3;
+	add.s64 	%rd12, %rd11, %rd7;
+	st.global.u32 	[%rd12], %r6;
+	cvta.to.global.u64 	%rd13, %rd4;
+	add.s64 	%rd14, %rd13, %rd7;
+	st.global.u32 	[%rd14], %r6;
+	cvta.to.global.u64 	%rd15, %rd5;
+	add.s64 	%rd16, %rd15, %rd7;
+	st.global.u32 	[%rd16], %r6;
+
+$L__BB24_2:
+	ret;
+
+}
+	// .globl	grid_accumulate_cluster_cells
+.visible .entry grid_accumulate_cluster_cells(
+	.param .u64 grid_accumulate_cluster_cells_param_0,
+	.param .u32 grid_accumulate_cluster_cells_param_1,
+	.param .u64 grid_accumulate_cluster_cells_param_2,
+	.param .u64 grid_accumulate_cluster_cells_param_3,
+	.param .u32 grid_accumulate_cluster_cells_param_4,
+	.param .u64 grid_accumulate_cluster_cells_param_5,
+	.param .u64 grid_accumulate_cluster_cells_param_6,
+	.param .u64 grid_accumulate_cluster_cells_param_7,
+	.param .u64 grid_accumulate_cluster_cells_param_8,
+	.param .u64 grid_accumulate_cluster_cells_param_9
+)
+{
+	.reg .pred 	%p<5>;
+	.reg .f32 	%f<57>;
+	.reg .b32 	%r<20>;
+	.reg .b64 	%rd<25>;
+
+
+	ld.param.u64 	%rd1, [grid_accumulate_cluster_cells_param_0];
+	ld.param.u32 	%r3, [grid_accumulate_cluster_cells_param_1];
+	ld.param.u64 	%rd2, [grid_accumulate_cluster_cells_param_2];
+	ld.param.u64 	%rd3, [grid_accumulate_cluster_cells_param_3];
+	ld.param.u32 	%r2, [grid_accumulate_cluster_cells_param_4];
+	ld.param.u64 	%rd4, [grid_accumulate_cluster_cells_param_5];
+	ld.param.u64 	%rd5, [grid_accumulate_cluster_cells_param_6];
+	ld.param.u64 	%rd6, [grid_accumulate_cluster_cells_param_7];
+	ld.param.u64 	%rd7, [grid_accumulate_cluster_cells_param_8];
+	ld.param.u64 	%rd8, [grid_accumulate_cluster_cells_param_9];
+	mov.u32 	%r4, %ctaid.x;
+	mov.u32 	%r5, %ntid.x;
+	mov.u32 	%r6, %tid.x;
+	mad.lo.s32 	%r1, %r4, %r5, %r6;
+	setp.ge.s32 	%p1, %r1, %r3;
+	@%p1 bra 	$L__BB25_8;
+
+	cvta.to.global.u64 	%rd9, %rd1;
+	mul.wide.s32 	%rd10, %r1, 16;
+	add.s64 	%rd11, %rd9, %rd10;
+	ld.global.nc.v4.f32 	{%f21, %f22, %f23, %f24}, [%rd11];
+	cvta.to.global.u64 	%rd12, %rd2;
+	ld.global.nc.v4.f32 	{%f25, %f26, %f27, %f28}, [%rd12];
+	cvta.to.global.u64 	%rd13, %rd3;
+	ld.global.nc.v4.f32 	{%f29, %f30, %f31, %f32}, [%rd13];
+	sub.f32 	%f11, %f29, %f25;
+	sub.f32 	%f12, %f30, %f26;
+	sub.f32 	%f13, %f31, %f27;
+	setp.leu.f32 	%p2, %f11, 0f00000000;
+	mov.f32 	%f55, 0f3F000000;
+	mov.f32 	%f54, %f55;
+	@%p2 bra 	$L__BB25_3;
+
+	sub.f32 	%f36, %f21, %f25;
+	div.rn.f32 	%f54, %f36, %f11;
+
+$L__BB25_3:
+	setp.leu.f32 	%p3, %f12, 0f00000000;
+	@%p3 bra 	$L__BB25_5;
+
+	sub.f32 	%f38, %f22, %f26;
+	div.rn.f32 	%f55, %f38, %f12;
+
+$L__BB25_5:
+	setp.leu.f32 	%p4, %f13, 0f00000000;
+	mov.f32 	%f56, 0f3F000000;
+	@%p4 bra 	$L__BB25_7;
+
+	sub.f32 	%f40, %f23, %f27;
+	div.rn.f32 	%f56, %f40, %f13;
+
+$L__BB25_7:
+	mov.f32 	%f41, 0f358637BD;
+	max.f32 	%f42, %f24, %f41;
+	cvt.rn.f32.s32 	%f43, %r2;
+	mul.f32 	%f44, %f54, %f43;
+	cvt.rzi.s32.f32 	%r7, %f44;
+	max.s32 	%r8, %r7, 0;
+	add.s32 	%r9, %r2, -1;
+	min.s32 	%r10, %r9, %r8;
+	mul.f32 	%f45, %f55, %f43;
+	cvt.rzi.s32.f32 	%r11, %f45;
+	max.s32 	%r12, %r11, 0;
+	min.s32 	%r13, %r9, %r12;
+	mul.f32 	%f46, %f56, %f43;
+	cvt.rzi.s32.f32 	%r14, %f46;
+	max.s32 	%r15, %r14, 0;
+	min.s32 	%r16, %r9, %r15;
+	mad.lo.s32 	%r17, %r16, %r2, %r13;
+	mad.lo.s32 	%r18, %r17, %r2, %r10;
+	cvta.to.global.u64 	%rd14, %rd4;
+	mul.wide.s32 	%rd15, %r18, 4;
+	add.s64 	%rd16, %rd14, %rd15;
+	atom.global.add.f32 	%f47, [%rd16], %f42;
+	cvta.to.global.u64 	%rd17, %rd5;
+	add.s64 	%rd18, %rd17, %rd15;
+	mul.f32 	%f48, %f42, %f21;
+	atom.global.add.f32 	%f49, [%rd18], %f48;
+	cvta.to.global.u64 	%rd19, %rd6;
+	add.s64 	%rd20, %rd19, %rd15;
+	mul.f32 	%f50, %f42, %f22;
+	atom.global.add.f32 	%f51, [%rd20], %f50;
+	cvta.to.global.u64 	%rd21, %rd7;
+	add.s64 	%rd22, %rd21, %rd15;
+	mul.f32 	%f52, %f42, %f23;
+	atom.global.add.f32 	%f53, [%rd22], %f52;
+	cvta.to.global.u64 	%rd23, %rd8;
+	add.s64 	%rd24, %rd23, %rd15;
+	atom.global.add.u32 	%r19, [%rd24], 1;
+
+$L__BB25_8:
+	ret;
+
+}
+	// .globl	grid_clear_cluster_count
+.visible .entry grid_clear_cluster_count(
+	.param .u64 grid_clear_cluster_count_param_0
+)
+{
+	.reg .pred 	%p<2>;
+	.reg .b32 	%r<5>;
+	.reg .b64 	%rd<3>;
+
+
+	ld.param.u64 	%rd1, [grid_clear_cluster_count_param_0];
+	mov.u32 	%r1, %ctaid.x;
+	mov.u32 	%r2, %tid.x;
+	or.b32  	%r3, %r1, %r2;
+	setp.ne.s32 	%p1, %r3, 0;
+	@%p1 bra 	$L__BB26_2;
+
+	cvta.to.global.u64 	%rd2, %rd1;
+	mov.u32 	%r4, 0;
+	st.global.u32 	[%rd2], %r4;
+
+$L__BB26_2:
+	ret;
+
+}
+	// .globl	grid_extract_clusters
+.visible .entry grid_extract_clusters(
+	.param .u64 grid_extract_clusters_param_0,
+	.param .u64 grid_extract_clusters_param_1,
+	.param .u64 grid_extract_clusters_param_2,
+	.param .u64 grid_extract_clusters_param_3,
+	.param .u64 grid_extract_clusters_param_4,
+	.param .u32 grid_extract_clusters_param_5,
+	.param .u32 grid_extract_clusters_param_6,
+	.param .u64 grid_extract_clusters_param_7,
+	.param .u64 grid_extract_clusters_param_8,
+	.param .u64 grid_extract_clusters_param_9,
+	.param .u64 grid_extract_clusters_param_10,
+	.param .u64 grid_extract_clusters_param_11
+)
+{
+	.reg .pred 	%p<7>;
+	.reg .f32 	%f<10>;
+	.reg .b32 	%r<14>;
+	.reg .b64 	%rd<38>;
+
+
+	ld.param.u64 	%rd2, [grid_extract_clusters_param_0];
+	ld.param.u64 	%rd3, [grid_extract_clusters_param_1];
+	ld.param.u64 	%rd4, [grid_extract_clusters_param_2];
+	ld.param.u64 	%rd5, [grid_extract_clusters_param_3];
+	ld.param.u64 	%rd6, [grid_extract_clusters_param_4];
+	ld.param.u32 	%r4, [grid_extract_clusters_param_5];
+	ld.param.u32 	%r3, [grid_extract_clusters_param_6];
+	ld.param.u64 	%rd7, [grid_extract_clusters_param_7];
+	ld.param.u64 	%rd8, [grid_extract_clusters_param_8];
+	ld.param.u64 	%rd9, [grid_extract_clusters_param_9];
+	ld.param.u64 	%rd10, [grid_extract_clusters_param_10];
+	ld.param.u64 	%rd11, [grid_extract_clusters_param_11];
+	mov.u32 	%r5, %ntid.x;
+	mov.u32 	%r6, %ctaid.x;
+	mov.u32 	%r7, %tid.x;
+	mad.lo.s32 	%r1, %r6, %r5, %r7;
+	setp.ge.s32 	%p1, %r1, %r4;
+	@%p1 bra 	$L__BB27_9;
+
+	cvta.to.global.u64 	%rd12, %rd6;
+	cvt.s64.s32 	%rd1, %r1;
+	mul.wide.s32 	%rd13, %r1, 4;
+	add.s64 	%rd14, %rd12, %rd13;
+	ld.global.nc.u32 	%r2, [%rd14];
+	setp.eq.s32 	%p2, %r2, 0;
+	@%p2 bra 	$L__BB27_6;
+
+	setp.eq.s64 	%p3, %rd10, 0;
+	@%p3 bra 	$L__BB27_4;
+
+	cvta.to.global.u64 	%rd15, %rd10;
+	atom.global.add.u32 	%r8, [%rd15], 1;
+
+$L__BB27_4:
+	setp.eq.s64 	%p4, %rd11, 0;
+	@%p4 bra 	$L__BB27_6;
+
+	cvta.to.global.u64 	%rd16, %rd11;
+	atom.global.max.u32 	%r9, [%rd16], %r2;
+
+$L__BB27_6:
+	setp.lt.u32 	%p5, %r2, %r3;
+	@%p5 bra 	$L__BB27_9;
+
+	cvta.to.global.u64 	%rd17, %rd2;
+	shl.b64 	%rd18, %rd1, 2;
+	add.s64 	%rd19, %rd17, %rd18;
+	ld.global.nc.f32 	%f1, [%rd19];
+	setp.le.f32 	%p6, %f1, 0f2B8CBCCC;
+	@%p6 bra 	$L__BB27_9;
+
+	cvta.to.global.u64 	%rd20, %rd7;
+	cvta.to.global.u64 	%rd21, %rd9;
+	atom.global.add.u32 	%r10, [%rd21], 1;
+	cvta.to.global.u64 	%rd22, %rd3;
+	add.s64 	%rd24, %rd22, %rd18;
+	ld.global.nc.f32 	%f2, [%rd24];
+	rcp.rn.f32 	%f3, %f1;
+	mul.f32 	%f4, %f3, %f2;
+	mul.lo.s32 	%r11, %r10, 3;
+	mul.wide.u32 	%rd25, %r11, 4;
+	add.s64 	%rd26, %rd20, %rd25;
+	cvta.to.global.u64 	%rd27, %rd4;
+	add.s64 	%rd28, %rd27, %rd18;
+	ld.global.nc.f32 	%f5, [%rd28];
+	mul.f32 	%f6, %f3, %f5;
+	add.s32 	%r12, %r11, 1;
+	mul.wide.u32 	%rd29, %r12, 4;
+	add.s64 	%rd30, %rd20, %rd29;
+	st.global.f32 	[%rd26], %f4;
+	cvta.to.global.u64 	%rd31, %rd5;
+	add.s64 	%rd32, %rd31, %rd18;
+	ld.global.nc.f32 	%f7, [%rd32];
+	mul.f32 	%f8, %f3, %f7;
+	add.s32 	%r13, %r11, 2;
+	mul.wide.u32 	%rd33, %r13, 4;
+	add.s64 	%rd34, %rd20, %rd33;
+	st.global.f32 	[%rd30], %f6;
+	cvta.to.global.u64 	%rd35, %rd8;
+	mul.wide.u32 	%rd36, %r10, 4;
+	add.s64 	%rd37, %rd35, %rd36;
+	cvt.rn.f32.u32 	%f9, %r2;
+	st.global.f32 	[%rd34], %f8;
+	st.global.f32 	[%rd37], %f9;
+
+$L__BB27_9:
 	ret;
 
 }
