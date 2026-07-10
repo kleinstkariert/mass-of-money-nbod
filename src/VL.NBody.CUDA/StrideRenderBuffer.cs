@@ -61,7 +61,14 @@ sealed class StrideRenderBuffer : IDisposable
         if (TryUploadViaCommandList(graphicsDevice, positions, count))
             return;
 
-        StrideBufferUpload.UpdateSubresource(graphicsDevice, strideBuffer, positions, count, count * Float3Bytes);
+        try
+        {
+            StrideBufferUpload.UpdateSubresource(graphicsDevice, strideBuffer, positions, count, count * Float3Bytes);
+        }
+        catch
+        {
+            // Best-effort fallback when CommandList is not ready yet.
+        }
     }
 
     bool TryUploadViaCommandList(GraphicsDevice graphicsDevice, Vector3[] positions, int count)

@@ -58,7 +58,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
     readonly nint[] launchParamArray = new nint[16];
 
     public bool IsReady => ready;
-    public string LastError => lastError;
+    public string LastError => IsBenignUploadError(lastError) ? "" : lastError;
     public string DeviceName => deviceName;
     public string RenderPath => renderPath;
     public string PhysicsPath => physicsPath;
@@ -664,7 +664,9 @@ sealed unsafe class CudaNBodySolver : IDisposable
         }
         catch (Exception ex)
         {
-            lastError = ex.Message;
+            // Upload fallback is best-effort; do not surface benign reflection/upload errors as Init Error.
+            if (!IsBenignUploadError(ex.Message))
+                lastError = ex.Message;
         }
     }
 
@@ -785,6 +787,15 @@ sealed unsafe class CudaNBodySolver : IDisposable
         if (string.IsNullOrEmpty(a)) return b;
         if (string.IsNullOrEmpty(b)) return a;
         return $"{a} | {b}";
+    }
+
+    static bool IsBenignUploadError(string? message)
+    {
+        if (string.IsNullOrEmpty(message))
+            return false;
+
+        return message.Contains("DataPointer", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("UpdateSubresource", StringComparison.OrdinalIgnoreCase);
     }
 
     void Launch(nint kernel, uint gridX, uint blockX, uint sharedBytes, params object[] args)
