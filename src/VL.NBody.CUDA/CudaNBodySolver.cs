@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Stride.Graphics;
@@ -25,9 +26,9 @@ sealed unsafe class CudaNBodySolver : IDisposable
     nint renderPackDevice;
     nint centroidPartial;
     int centroidBlocks;
-    CudaInteropRenderBuffer? renderBuffer;
-    CudaInteropRenderBuffer? clusterCentersRenderBuffer;
-    CudaInteropFloatBuffer? clusterDensityRenderBuffer;
+    StrideRenderBuffer? renderBuffer;
+    StrideRenderBuffer? clusterCentersBuffer;
+    StrideFloatBuffer? clusterDensitiesBuffer;
     GraphicsDevice? renderDevice;
     int bodyCount;
     int deviceIndex;
@@ -64,8 +65,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public string PhysicsPath => physicsPath;
     public int BodyCount => bodyCount;
     public Stride.Graphics.Buffer? PositionsBuffer => renderBuffer?.StrideBuffer;
-    public Stride.Graphics.Buffer? ClusterCentersBuffer => clusterCentersRenderBuffer?.StrideBuffer;
-    public Stride.Graphics.Buffer? ClusterDensitiesBuffer => clusterDensityRenderBuffer?.StrideBuffer;
+    public Stride.Graphics.Buffer? ClusterCentersBuffer => clusterCentersBuffer?.StrideBuffer;
+    public Stride.Graphics.Buffer? ClusterDensitiesBuffer => clusterDensitiesBuffer?.StrideBuffer;
     public int ClusterCount => gridField?.LastClusterCount ?? 0;
     public int OccupiedGridCells => gridField?.LastOccupiedCells ?? 0;
     public int MaxCellParticleCount => gridField?.LastMaxCellCount ?? 0;
@@ -586,8 +587,8 @@ sealed unsafe class CudaNBodySolver : IDisposable
         if (renderDevice == null)
             return;
 
-        renderBuffer ??= new CudaInteropRenderBuffer();
-        renderBuffer.Ensure(renderDevice, bodyCount, EnsureContext);
+        renderBuffer ??= new StrideRenderBuffer();
+        renderBuffer.Ensure(renderDevice, bodyCount);
 
         if (renderPackDevice == 0)
             CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out renderPackDevice, (ulong)(bodyCount * Float3Bytes)));
@@ -629,26 +630,6 @@ sealed unsafe class CudaNBodySolver : IDisposable
             Launch(packKernel, blocks, threads, 0, posDevice, renderPackDevice, n);
             CudaDriver.Check(CudaDriver.cuCtxSynchronize());
 
-            string? interopError = null;
-            if (renderBuffer.UsesGpuInterop
-                && renderBuffer.TryCopyDeviceToD3D(
-                    renderDevice, renderPackDevice, byteCount, EnsureContext, out interopError))
-            {
-                lastError = "";
-                renderPath = "cuda-d3d11-interop";
-                return;
-            }
-
-            if (!string.IsNullOrEmpty(interopError))
-            {
-                var stage = renderBuffer.LastFailureStage ?? "map/copy";
-                renderBuffer.DisableInterop($"CUDA–D3D11 interop {stage} failed: {interopError}");
-            }
-            else if (!string.IsNullOrEmpty(renderBuffer.InteropError))
-            {
-                lastError = renderBuffer.InteropError;
-            }
-
             if (hostRender.Length < bodyCount)
                 hostRender = new Vector3[bodyCount];
 
@@ -658,83 +639,93 @@ sealed unsafe class CudaNBodySolver : IDisposable
                     (nint)host, renderPackDevice, (ulong)byteCount));
             }
 
-            renderBuffer.UploadCpu(renderDevice, hostRender, bodyCount);
+            renderBuffer.Upload(renderDevice, hostRender, bodyCount);
             renderPath = "command-list-upload";
             lastError = "";
         }
         catch (Exception ex)
         {
-            // Upload fallback is best-effort; do not surface benign reflection/upload errors as Init Error.
             if (!IsBenignUploadError(ex.Message))
                 lastError = ex.Message;
         }
     }
 
-    /// <summary>Upload dense grid-cell cluster centers/densities into Stride GPU buffers.</summary>
-    public void SyncClusterBuffers()
+    static int ClusterCapacityForResolution(int clusterGridResolution)
     {
+        var res = Math.Clamp(clusterGridResolution > 0 ? clusterGridResolution : 24, 4, 32);
+        return res * res * res;
+    }
+
+    /// <summary>Allocate Stride cluster output buffers (no CUDA interop — small payloads).</summary>
+    public void EnsureClusterBuffers(int clusterGridResolution, bool stubOnly = false)
+    {
+        if (renderDevice == null || gridClusterDensityThreshold <= 0)
+            return;
+
+        var maxClusters = stubOnly
+            ? 1
+            : gridField?.MaxClusters ?? 0;
+        if (!stubOnly && maxClusters <= 0)
+            maxClusters = ClusterCapacityForResolution(clusterGridResolution);
+
+        clusterCentersBuffer ??= new StrideRenderBuffer();
+        clusterDensitiesBuffer ??= new StrideFloatBuffer();
+        clusterCentersBuffer.Ensure(renderDevice, maxClusters);
+        clusterDensitiesBuffer.Ensure(renderDevice, maxClusters);
+    }
+
+    /// <summary>Upload one zero entry so Stride ReadBack never receives element count 0 (GPU hang).</summary>
+    public void UploadClusterBufferPlaceholder()
+    {
+        if (renderDevice == null || clusterCentersBuffer == null || clusterDensitiesBuffer == null)
+            return;
+
+        hostClusterCenters = [Vector3.Zero];
+        hostClusterDensities = [0f];
+        clusterCentersBuffer.Upload(renderDevice, hostClusterCenters, 1);
+        clusterDensitiesBuffer.Upload(renderDevice, hostClusterDensities, 1);
+    }
+
+    /// <summary>Upload cluster centers/densities into Stride GPU buffers via DtoH + CommandList.</summary>
+    public void SyncClusterBuffers(int clusterGridResolution)
+    {
+        EnsureClusterBuffers(clusterGridResolution);
+
         if (gridField == null || renderDevice == null || gridClusterDensityThreshold <= 0)
             return;
 
         var clusterCount = Math.Max(0, gridField.LastClusterCount);
-        if (clusterCount == 0)
+        if (clusterCount == 0 || gridField.ClusterCentersDevice == 0)
+        {
+            UploadClusterBufferPlaceholder();
             return;
-
-        var maxClusters = gridField.MaxClusters;
-        if (maxClusters <= 0 || gridField.ClusterCentersDevice == 0)
-            return;
+        }
 
         try
         {
             EnsureContext();
 
-            clusterCentersRenderBuffer ??= new CudaInteropRenderBuffer();
-            clusterDensityRenderBuffer ??= new CudaInteropFloatBuffer();
-            clusterCentersRenderBuffer.Ensure(renderDevice, maxClusters, EnsureContext);
-            clusterDensityRenderBuffer.Ensure(renderDevice, maxClusters, EnsureContext);
+            if (hostClusterCenters.Length < clusterCount)
+                hostClusterCenters = new Vector3[clusterCount];
+            if (hostClusterDensities.Length < clusterCount)
+                hostClusterDensities = new float[clusterCount];
 
-            var centerBytes = clusterCount * Float3Bytes;
-            var densityBytes = clusterCount * sizeof(float);
-
-            var centersCopied = clusterCentersRenderBuffer.UsesGpuInterop
-                && clusterCentersRenderBuffer.TryCopyDeviceToD3D(
-                    renderDevice, gridField.ClusterCentersDevice, centerBytes, EnsureContext, out _);
-
-            if (!centersCopied)
+            fixed (Vector3* centers = hostClusterCenters)
+            fixed (float* densities = hostClusterDensities)
             {
-                if (hostClusterCenters.Length < clusterCount)
-                    hostClusterCenters = new Vector3[clusterCount];
-
-                fixed (Vector3* host = hostClusterCenters)
-                {
-                    CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
-                        (nint)host, gridField.ClusterCentersDevice, (ulong)centerBytes));
-                }
-
-                clusterCentersRenderBuffer.UploadCpu(renderDevice, hostClusterCenters, clusterCount);
+                CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                    (nint)centers, gridField.ClusterCentersDevice, (ulong)(clusterCount * Float3Bytes)));
+                CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
+                    (nint)densities, gridField.ClusterDensityDevice, (ulong)(clusterCount * sizeof(float))));
             }
 
-            var densitiesCopied = clusterDensityRenderBuffer.UsesGpuInterop
-                && clusterDensityRenderBuffer.TryCopyDeviceToD3D(
-                    renderDevice, gridField.ClusterDensityDevice, densityBytes, EnsureContext);
-
-            if (!densitiesCopied)
-            {
-                if (hostClusterDensities.Length < clusterCount)
-                    hostClusterDensities = new float[clusterCount];
-
-                fixed (float* host = hostClusterDensities)
-                {
-                    CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2(
-                        (nint)host, gridField.ClusterDensityDevice, (ulong)densityBytes));
-                }
-
-                clusterDensityRenderBuffer.UploadCpu(renderDevice, hostClusterDensities, clusterCount);
-            }
+            clusterCentersBuffer!.Upload(renderDevice, hostClusterCenters, clusterCount);
+            clusterDensitiesBuffer!.Upload(renderDevice, hostClusterDensities, clusterCount);
         }
         catch (Exception ex)
         {
-            lastError = CombineErrors(lastError, ex.Message);
+            if (!IsBenignUploadError(ex.Message))
+                lastError = CombineErrors(lastError, ex.Message);
         }
     }
 
@@ -795,7 +786,26 @@ sealed unsafe class CudaNBodySolver : IDisposable
             return false;
 
         return message.Contains("DataPointer", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("UpdateSubresource", StringComparison.OrdinalIgnoreCase);
+               || message.Contains("UpdateSubresource", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("Constructor on type", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("register:", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("invalid argument", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string SanitizeInitError(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error))
+            return "";
+
+        var parts = error.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var kept = new List<string>(parts.Length);
+        foreach (var part in parts)
+        {
+            if (!IsBenignUploadError(part))
+                kept.Add(part);
+        }
+
+        return kept.Count == 0 ? "" : string.Join(" | ", kept);
     }
 
     void Launch(nint kernel, uint gridX, uint blockX, uint sharedBytes, params object[] args)
@@ -883,10 +893,10 @@ sealed unsafe class CudaNBodySolver : IDisposable
     {
         renderBuffer?.Dispose();
         renderBuffer = null;
-        clusterCentersRenderBuffer?.Dispose();
-        clusterCentersRenderBuffer = null;
-        clusterDensityRenderBuffer?.Dispose();
-        clusterDensityRenderBuffer = null;
+        clusterCentersBuffer?.Dispose();
+        clusterCentersBuffer = null;
+        clusterDensitiesBuffer?.Dispose();
+        clusterDensitiesBuffer = null;
 
         if (renderPackDevice != 0) CudaDriver.cuMemFree_v2(renderPackDevice);
         if (centroidPartial != 0) CudaDriver.cuMemFree_v2(centroidPartial);

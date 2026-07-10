@@ -49,6 +49,7 @@ static class NBodySimulationDriver
         out Stride.Graphics.Buffer? clusterCentersBuffer,
         out Stride.Graphics.Buffer? clusterDensitiesBuffer,
         out int clusterCount,
+        out int readbackElementCount,
         out int occupiedGridCells,
         out int maxCellParticleCount,
         out int effectiveClusterGridResolution,
@@ -89,39 +90,57 @@ static class NBodySimulationDriver
             softening, barnesHutTheta: 1f, barnesHutRebuildInterval: 4, gridResolution,
             stepSimulation: enabled);
 
+        initError = CudaNBodySolver.SanitizeInitError(initError);
+
         clusterCentersBuffer = null;
         clusterDensitiesBuffer = null;
         clusterCount = 0;
+        readbackElementCount = 0;
         occupiedGridCells = 0;
         maxCellParticleCount = 0;
         effectiveClusterGridResolution = effectiveClusterGrid;
 
-        if (!isGpuReady || bodyCount == 0)
+        if (!isGpuReady)
             return;
-
-        occupiedGridCells = solver.OccupiedGridCells;
-        maxCellParticleCount = solver.MaxCellParticleCount;
-        clusterCount = solver.ClusterCount;
-
-        if (enabled && clusterDensityThreshold > 0 && clusterCount > 0)
-            solver.SyncClusterBuffers();
-
-        clusterCentersBuffer = solver.ClusterCentersBuffer;
-        clusterDensitiesBuffer = solver.ClusterDensitiesBuffer;
-        clusterCount = solver.ClusterCount;
-        occupiedGridCells = solver.OccupiedGridCells;
-        maxCellParticleCount = solver.MaxCellParticleCount;
-
-        if (debugReadback && clusterCount > 0)
-        {
-            clusterCenters = solver.DownloadClusterCenters();
-            clusterDensities = solver.DownloadClusterDensities();
-        }
 
         if (clusterDensityThreshold > 0)
         {
+            if (bodyCount == 0)
+            {
+                solver.EnsureClusterBuffers(effectiveClusterGrid, stubOnly: true);
+                solver.UploadClusterBufferPlaceholder();
+                readbackElementCount = 1;
+            }
+            else
+            {
+                solver.EnsureClusterBuffers(effectiveClusterGrid);
+                clusterCount = solver.ClusterCount;
+                occupiedGridCells = solver.OccupiedGridCells;
+                maxCellParticleCount = solver.MaxCellParticleCount;
+
+                if (enabled)
+                    solver.SyncClusterBuffers(effectiveClusterGrid);
+
+                clusterCount = solver.ClusterCount;
+                occupiedGridCells = solver.OccupiedGridCells;
+                maxCellParticleCount = solver.MaxCellParticleCount;
+                readbackElementCount = Math.Max(clusterCount, 1);
+
+                if (debugReadback && clusterCount > 0)
+                {
+                    clusterCenters = solver.DownloadClusterCenters();
+                    clusterDensities = solver.DownloadClusterDensities();
+                }
+            }
+
+            clusterCentersBuffer = solver.ClusterCentersBuffer;
+            clusterDensitiesBuffer = solver.ClusterDensitiesBuffer;
             deviceInfo = $"{deviceInfo} | clusterG={effectiveClusterGridResolution} cells={occupiedGridCells} maxN={maxCellParticleCount} clusters={clusterCount}";
+            return;
         }
+
+        if (bodyCount == 0)
+            return;
     }
 
     /// <summary>
@@ -188,7 +207,7 @@ static class NBodySimulationDriver
         solver.EnsureInitialized();
 
         isGpuReady = solver.IsReady;
-        initError = solver.LastError;
+        initError = CudaNBodySolver.SanitizeInitError(solver.LastError);
 
         if (!isGpuReady)
         {
@@ -231,12 +250,13 @@ static class NBodySimulationDriver
             if (debugReadback)
                 positions = solver.DownloadPositions();
             bodyCount = solver.BodyCount;
-            initError = CombineErrors(initError, solver.LastError);
+            initError = CudaNBodySolver.SanitizeInitError(CombineErrors(initError, solver.LastError));
         }
         catch (Exception ex)
         {
             runtimeError = ex.Message;
-            initError = CombineErrors(CombineErrors(initError, solver.LastError), runtimeError);
+            initError = CudaNBodySolver.SanitizeInitError(
+                CombineErrors(CombineErrors(initError, solver.LastError), runtimeError));
             deviceInfo = FormatDeviceInfo(solver);
             positionsBuffer ??= solver.PositionsBuffer;
             if (debugReadback && positions.Count == 0)
@@ -367,6 +387,7 @@ public sealed class NBodyGridFieldSimulation : IDisposable
         out Stride.Graphics.Buffer? clusterCentersBuffer,
         out Stride.Graphics.Buffer? clusterDensitiesBuffer,
         out int clusterCount,
+        out int readbackElementCount,
         out int occupiedGridCells,
         out int maxCellParticleCount,
         out int effectiveClusterGridResolution,
@@ -395,7 +416,7 @@ public sealed class NBodyGridFieldSimulation : IDisposable
             solver,
             out isGpuReady, out bodyCount, out positions, out positionsBuffer,
             out clusterCentersBuffer, out clusterDensitiesBuffer, out clusterCount,
-            out occupiedGridCells, out maxCellParticleCount, out effectiveClusterGridResolution,
+            out readbackElementCount, out occupiedGridCells, out maxCellParticleCount, out effectiveClusterGridResolution,
             out clusterCenters, out clusterDensities,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
             graphicsDevice, deltaTime, gravity, timeScale,

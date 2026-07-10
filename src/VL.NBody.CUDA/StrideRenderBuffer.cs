@@ -1,4 +1,3 @@
-using System.Reflection;
 using Stride.Graphics;
 
 namespace VL.NBody.CUDA;
@@ -73,7 +72,7 @@ sealed class StrideRenderBuffer : IDisposable
 
     bool TryUploadViaCommandList(GraphicsDevice graphicsDevice, Vector3[] positions, int count)
     {
-        var commandList = GetImmediateCommandList(graphicsDevice);
+        var commandList = StrideBufferUpload.GetImmediateCommandList(graphicsDevice);
         if (commandList == null || strideBuffer == null)
             return false;
 
@@ -86,23 +85,6 @@ sealed class StrideRenderBuffer : IDisposable
         {
             return false;
         }
-    }
-
-    static CommandList? GetImmediateCommandList(GraphicsDevice graphicsDevice)
-    {
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        for (var type = graphicsDevice.GetType(); type != null; type = type.BaseType)
-        {
-            foreach (var name in new[] { "InternalMainCommandList", "internalMainCommandList" })
-            {
-                if (type.GetProperty(name, flags)?.GetValue(graphicsDevice) is CommandList fromProp)
-                    return fromProp;
-                if (type.GetField(name, flags)?.GetValue(graphicsDevice) is CommandList fromField)
-                    return fromField;
-            }
-        }
-
-        return null;
     }
 
     void DisposeBuffer()

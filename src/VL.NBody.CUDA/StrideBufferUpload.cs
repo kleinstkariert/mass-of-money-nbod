@@ -78,6 +78,37 @@ static class StrideBufferUpload
         return false;
     }
 
+    internal static CommandList? GetImmediateCommandList(GraphicsDevice graphicsDevice)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        for (var type = graphicsDevice.GetType(); type != null; type = type.BaseType)
+        {
+            foreach (var name in new[]
+                     {
+                         "InternalMainCommandList", "internalMainCommandList",
+                         "ImmediateCommandList", "immediateCommandList",
+                         "MainCommandList", "mainCommandList"
+                     })
+            {
+                if (type.GetProperty(name, flags)?.GetValue(graphicsDevice) is CommandList fromProp)
+                    return fromProp;
+                if (type.GetField(name, flags)?.GetValue(graphicsDevice) is CommandList fromField)
+                    return fromField;
+            }
+
+            var getter = type.GetMethod(
+                "GetImmediateCommandList",
+                flags,
+                binder: null,
+                types: Type.EmptyTypes,
+                modifiers: null);
+            if (getter?.Invoke(graphicsDevice, null) is CommandList fromMethod)
+                return fromMethod;
+        }
+
+        return null;
+    }
+
     static object? GetNativeDeviceContext(GraphicsDevice device)
     {
         var interop = typeof(GraphicsDevice).Assembly.GetType("Stride.Graphics.SharpDXInterop");

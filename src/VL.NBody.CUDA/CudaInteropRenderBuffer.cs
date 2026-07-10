@@ -16,6 +16,7 @@ sealed unsafe class CudaInteropRenderBuffer : IDisposable
     readonly StrideRenderBuffer cpuUpload = new();
     nint cudaResource;
     bool interopRegistered;
+    bool interopRegisterFailed;
     bool isMapped;
     GraphicsDevice? device;
     int elementCount;
@@ -48,7 +49,7 @@ sealed unsafe class CudaInteropRenderBuffer : IDisposable
             GraphicsResourceUsage.Default);
 
         cpuUpload.Adopt(strideBuffer, graphicsDevice, count);
-        RegisterInterop(graphicsDevice, ensureCudaContext);
+        // Interop registration is deferred until the first copy attempt (D3D11/CUDA must be ready).
     }
 
     void RegisterInterop(GraphicsDevice graphicsDevice, Action ensureCudaContext)
@@ -92,8 +93,20 @@ sealed unsafe class CudaInteropRenderBuffer : IDisposable
         out string? error)
     {
         error = null;
-        if (!interopRegistered || strideBuffer == null || byteCount <= 0)
+        if (strideBuffer == null || byteCount <= 0)
             return false;
+
+        if (!interopRegistered)
+        {
+            if (interopRegisterFailed)
+                return false;
+            RegisterInterop(graphicsDevice, ensureCudaContext);
+            if (!interopRegistered)
+            {
+                interopRegisterFailed = true;
+                return false;
+            }
+        }
 
         try
         {
@@ -188,6 +201,7 @@ sealed unsafe class CudaInteropRenderBuffer : IDisposable
         }
 
         interopRegistered = false;
+        interopRegisterFailed = false;
         strideBuffer?.Dispose();
         strideBuffer = null;
         cpuUpload.ReleaseBufferReference();
