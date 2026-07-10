@@ -139,8 +139,12 @@ static class NBodySimulationDriver
             return;
         }
 
-        if (bodyCount == 0)
-            return;
+        // Threshold 0: cluster detection off, but wired ReadBack still needs count >= 1 and valid buffers.
+        solver.EnsureClusterReadbackStubs();
+        solver.UploadClusterBufferPlaceholder();
+        clusterCentersBuffer = solver.ClusterCentersBuffer;
+        clusterDensitiesBuffer = solver.ClusterDensitiesBuffer;
+        readbackElementCount = 1;
     }
 
     /// <summary>

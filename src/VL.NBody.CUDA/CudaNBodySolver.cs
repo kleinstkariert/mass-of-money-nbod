@@ -674,6 +674,18 @@ sealed unsafe class CudaNBodySolver : IDisposable
         clusterDensitiesBuffer.Ensure(renderDevice, maxClusters);
     }
 
+    /// <summary>1-element buffers for ReadBack when cluster detection is off or count is zero.</summary>
+    public void EnsureClusterReadbackStubs()
+    {
+        if (renderDevice == null)
+            return;
+
+        clusterCentersBuffer ??= new StrideRenderBuffer();
+        clusterDensitiesBuffer ??= new StrideFloatBuffer();
+        clusterCentersBuffer.Ensure(renderDevice, 1);
+        clusterDensitiesBuffer.Ensure(renderDevice, 1);
+    }
+
     /// <summary>Upload one zero entry so Stride ReadBack never receives element count 0 (GPU hang).</summary>
     public void UploadClusterBufferPlaceholder()
     {
