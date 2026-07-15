@@ -322,15 +322,35 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
     public void SetBodies(Spread<Vector3> positions, Spread<Vector3> velocities, Spread<float> masses)
     {
+        var count = Math.Min(positions.Count, Math.Min(velocities.Count, masses.Count));
+        if (count <= 0)
+            throw new ArgumentException("Need at least one body.");
+
+        var pos = new Vector3[count];
+        var vel = new Vector3[count];
+        var mass = new float[count];
+        for (var i = 0; i < count; i++)
+        {
+            pos[i] = positions[i];
+            vel[i] = velocities[i];
+            mass[i] = masses[i];
+        }
+
+        SetBodiesFromHost(pos, vel, mass, count);
+    }
+
+    public void SetBodiesFromHost(Vector3[] positions, Vector3[] velocities, float[] masses, int count)
+    {
         if (!ready)
             throw new InvalidOperationException("CUDA is not available. Build PTX via scripts/build_nbody_ptx.ps1");
 
         EnsureContext();
         EnsureKernelsLoaded();
 
-        var count = Math.Min(positions.Count, Math.Min(velocities.Count, masses.Count));
         if (count <= 0)
             throw new ArgumentException("Need at least one body.");
+        if (count > positions.Length || count > velocities.Length || count > masses.Length)
+            throw new ArgumentException("Load body count exceeds buffer length.");
 
         Allocate(count);
         for (var i = 0; i < count; i++)
@@ -349,6 +369,31 @@ sealed unsafe class CudaNBodySolver : IDisposable
             EnsureBarnesHutCapacity();
         else if (physicsMode == NBodyPhysicsMode.GridMonopole)
             EnsureGridFieldCapacity();
+    }
+
+    /// <summary>Load initial state from Stride structured buffers (e.g. NBodyCsvBufferLoader outputs).</summary>
+    public void SetBodiesFromStrideBuffers(
+        GraphicsDevice graphicsDevice,
+        Stride.Graphics.Buffer positionsBuffer,
+        Stride.Graphics.Buffer velocitiesBuffer,
+        Stride.Graphics.Buffer massesBuffer,
+        int count)
+    {
+        if (count <= 0)
+            throw new ArgumentException("Load body count must be > 0.");
+
+        var positions = new Vector3[count];
+        var velocities = new Vector3[count];
+        var masses = new float[count];
+
+        if (!StrideBufferDownload.TryDownloadVector3(graphicsDevice, positionsBuffer, count, positions)
+            || !StrideBufferDownload.TryDownloadVector3(graphicsDevice, velocitiesBuffer, count, velocities)
+            || !StrideBufferDownload.TryDownloadFloat(graphicsDevice, massesBuffer, count, masses))
+        {
+            throw new InvalidOperationException("Failed to read body buffers from GPU. Ensure CSV loader ran on the same Graphics Device.");
+        }
+
+        SetBodiesFromHost(positions, velocities, masses, count);
     }
 
     public void EnsureGridFieldCapacity()

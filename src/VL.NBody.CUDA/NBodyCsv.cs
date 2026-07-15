@@ -2,18 +2,37 @@ using System.Globalization;
 
 namespace VL.NBody.CUDA;
 
-/// <summary>Parse MoM / Schaufler CSV datasets into GPU-ready spreads.</summary>
+/// <summary>Parsed CSV body data (host arrays).</summary>
+public sealed class NBodyCsvDataset
+{
+    public required Vector3[] Positions { get; init; }
+    public required Vector3[] Velocities { get; init; }
+    public required float[] Masses { get; init; }
+    public required Vector4[] Colors { get; init; }
+
+    public int Count => Positions.Length;
+}
+
+/// <summary>Parse MoM / Schaufler CSV datasets into host arrays and spreads.</summary>
 public static class NBodyCsv
 {
     /// <summary>
-    /// Load bodies from a CSV file (see docs/dataset-schema.md).
-    /// Required columns: x, y, z, mass. Optional: vx, vy, vz.
+    /// Load bodies from a CSV file.
+    /// Required: x, y, z, mass (or Mass). Optional: vx/vy/vz or xv/yv/zv, hue (color).
     /// </summary>
     public static void LoadFile(
         string path,
         out Spread<Vector3> positions,
         out Spread<Vector3> velocities,
         out Spread<float> masses)
+    {
+        var dataset = LoadDataset(path);
+        positions = HostToSpread(dataset.Positions);
+        velocities = HostToSpread(dataset.Velocities);
+        masses = HostToSpread(dataset.Masses);
+    }
+
+    public static NBodyCsvDataset LoadDataset(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
             throw new ArgumentException("CSV path is empty.");
@@ -29,17 +48,19 @@ public static class NBodyCsv
         var colX = IndexOf(headers, "x");
         var colY = IndexOf(headers, "y");
         var colZ = IndexOf(headers, "z");
-        var colM = IndexOf(headers, "mass");
-        var colVx = IndexOf(headers, "vx");
-        var colVy = IndexOf(headers, "vy");
-        var colVz = IndexOf(headers, "vz");
+        var colM = IndexOf(headers, "mass", "Mass");
+        var colVx = IndexOf(headers, "vx", "xv");
+        var colVy = IndexOf(headers, "vy", "yv");
+        var colVz = IndexOf(headers, "vz", "zv");
+        var colHue = IndexOf(headers, "hue");
 
         if (colX < 0 || colY < 0 || colZ < 0 || colM < 0)
-            throw new InvalidDataException("CSV must contain x, y, z, mass columns.");
+            throw new InvalidDataException("CSV must contain x, y, z, and mass (or Mass) columns.");
 
-        var pos = new SpreadBuilder<Vector3>(lines.Length - 1);
-        var vel = new SpreadBuilder<Vector3>(lines.Length - 1);
-        var mass = new SpreadBuilder<float>(lines.Length - 1);
+        var pos = new List<Vector3>(lines.Length - 1);
+        var vel = new List<Vector3>(lines.Length - 1);
+        var mass = new List<float>(lines.Length - 1);
+        var colors = new List<Vector4>(lines.Length - 1);
 
         for (var i = 1; i < lines.Length; i++)
         {
@@ -51,37 +72,76 @@ public static class NBodyCsv
             if (cells.Length <= Math.Max(colM, Math.Max(colZ, colY)))
                 continue;
 
-            var m = ParseFloat(cells[colM]);
+            var m = Sanitize(ParseFloat(cells[colM]));
             if (m <= 0f)
                 continue;
 
             pos.Add(new Vector3(
-                ParseFloat(cells[colX]),
-                ParseFloat(cells[colY]),
-                ParseFloat(cells[colZ])));
+                Sanitize(ParseFloat(cells[colX])),
+                Sanitize(ParseFloat(cells[colY])),
+                Sanitize(ParseFloat(cells[colZ]))));
 
             vel.Add(new Vector3(
-                colVx >= 0 && colVx < cells.Length ? ParseFloat(cells[colVx]) : 0f,
-                colVy >= 0 && colVy < cells.Length ? ParseFloat(cells[colVy]) : 0f,
-                colVz >= 0 && colVz < cells.Length ? ParseFloat(cells[colVz]) : 0f));
+                colVx >= 0 && colVx < cells.Length ? Sanitize(ParseFloat(cells[colVx])) : 0f,
+                colVy >= 0 && colVy < cells.Length ? Sanitize(ParseFloat(cells[colVy])) : 0f,
+                colVz >= 0 && colVz < cells.Length ? Sanitize(ParseFloat(cells[colVz])) : 0f));
 
             mass.Add(m);
+
+            var hue = colHue >= 0 && colHue < cells.Length ? Sanitize(ParseFloat(cells[colHue])) : 0f;
+            colors.Add(HueToRgba(hue));
         }
 
         if (pos.Count == 0)
             throw new InvalidDataException("No valid body rows found in CSV.");
 
-        positions = pos.ToSpread();
-        velocities = vel.ToSpread();
-        masses = mass.ToSpread();
+        return new NBodyCsvDataset
+        {
+            Positions = pos.ToArray(),
+            Velocities = vel.ToArray(),
+            Masses = mass.ToArray(),
+            Colors = colors.ToArray()
+        };
     }
 
-    static int IndexOf(string[] headers, string name)
+    internal static Vector4 HueToRgba(float hue)
     {
-        for (var i = 0; i < headers.Length; i++)
+        hue = hue - MathF.Floor(hue);
+        if (hue < 0f)
+            hue += 1f;
+
+        var h = hue * 6f;
+        var i = (int)h;
+        var f = h - i;
+
+        return (i % 6) switch
         {
-            if (string.Equals(headers[i].Trim(), name, StringComparison.OrdinalIgnoreCase))
-                return i;
+            0 => new Vector4(1f, f, 0f, 1f),
+            1 => new Vector4(1f - f, 1f, 0f, 1f),
+            2 => new Vector4(0f, 1f, f, 1f),
+            3 => new Vector4(0f, 1f - f, 1f, 1f),
+            4 => new Vector4(f, 0f, 1f, 1f),
+            _ => new Vector4(1f, 0f, 1f - f, 1f)
+        };
+    }
+
+    static Spread<T> HostToSpread<T>(T[] values)
+    {
+        var builder = new SpreadBuilder<T>(values.Length);
+        foreach (var v in values)
+            builder.Add(v);
+        return builder.ToSpread();
+    }
+
+    static int IndexOf(string[] headers, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            for (var i = 0; i < headers.Length; i++)
+            {
+                if (string.Equals(headers[i].Trim(), name, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
         }
         return -1;
     }
@@ -91,4 +151,7 @@ public static class NBodyCsv
 
     static float ParseFloat(string text)
         => float.Parse(text, CultureInfo.InvariantCulture);
+
+    static float Sanitize(float value)
+        => float.IsFinite(value) ? value : 0f;
 }

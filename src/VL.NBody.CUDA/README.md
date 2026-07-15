@@ -17,9 +17,12 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler).
 |------|-------------|
 | `SphereSpread` | Uniform random positions inside a sphere |
 | `TorusSpread` | Uniform random positions inside a torus (donut) |
-| `NBodyCsvLoader` | Load CSV datasets |
+| `NBodyCsvLoader` | Load CSV → spreads (legacy) |
+| `NBodyCsvBufferLoader` | Load CSV → GPU buffers (positions, velocities, colors, masses) |
 
 Shared pins: `Graphics Device`, `Body Positions`, `Body Velocities`, `Body Masses`, `Load Bodies`, `Delta Time`, `Gravity`, `Time Scale`, `Positions Buffer`, `Debug Readback`.
+
+Buffer load (preferred for large CSV): wire `NBodyCsvBufferLoader` outputs → simulation **`Body Positions Buffer`**, **`Body Velocities Buffer`**, **`Body Masses Buffer`**, and **`Load Body Count`** (from loader `Count`). Bang **`Load Bodies`** on the sim node. Wire **`Colors Buffer`** to Fuse for rendering.
 
 ### Barnes Hut Theta
 Opening angle θ for tree traversal (0.5 = accurate, 1.0+ = faster, coarser approximations). Larger θ accepts bigger tree nodes as point masses → fewer interactions, less accurate forces. Does **not** change tree build resolution.

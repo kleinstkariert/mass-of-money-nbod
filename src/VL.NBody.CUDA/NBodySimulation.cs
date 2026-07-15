@@ -28,7 +28,11 @@ static class NBodySimulationDriver
         float softening,
         float barnesHutTheta,
         int barnesHutRebuildInterval,
-        int gridResolution)
+        int gridResolution,
+        Stride.Graphics.Buffer? bodyPositionsBuffer = null,
+        Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
+        Stride.Graphics.Buffer? bodyMassesBuffer = null,
+        int loadBodyCount = 0)
     {
         UpdateCore(
             solver, physicsMode,
@@ -37,7 +41,8 @@ static class NBodySimulationDriver
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
             softening, barnesHutTheta, barnesHutRebuildInterval, gridResolution,
-            stepSimulation: true);
+            stepSimulation: true,
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
     }
 
     public static void UpdateGridField(
@@ -72,7 +77,11 @@ static class NBodySimulationDriver
         float softening,
         int gridResolution,
         int clusterDensityThreshold,
-        int clusterGridResolution)
+        int clusterGridResolution,
+        Stride.Graphics.Buffer? bodyPositionsBuffer = null,
+        Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
+        Stride.Graphics.Buffer? bodyMassesBuffer = null,
+        int loadBodyCount = 0)
     {
         clusterCenters = Spread.Create<Vector3>();
         clusterDensities = Spread.Create<float>();
@@ -88,7 +97,8 @@ static class NBodySimulationDriver
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
             softening, barnesHutTheta: 1f, barnesHutRebuildInterval: 4, gridResolution,
-            stepSimulation: enabled);
+            stepSimulation: enabled,
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
 
         initError = CudaNBodySolver.SanitizeInitError(initError);
 
@@ -185,7 +195,11 @@ static class NBodySimulationDriver
         float barnesHutTheta,
         int barnesHutRebuildInterval,
         int gridResolution,
-        bool stepSimulation)
+        bool stepSimulation,
+        Stride.Graphics.Buffer? bodyPositionsBuffer = null,
+        Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
+        Stride.Graphics.Buffer? bodyMassesBuffer = null,
+        int loadBodyCount = 0)
     {
         positions = Spread.Create<Vector3>();
         positionsBuffer = null;
@@ -221,8 +235,11 @@ static class NBodySimulationDriver
 
         try
         {
-            if (loadBodies && bodyPositions.Count > 0)
-                solver.SetBodies(bodyPositions, bodyVelocities, bodyMasses);
+            if (loadBodies)
+                TryLoadBodies(
+                    solver, graphicsDevice,
+                    bodyPositions, bodyVelocities, bodyMasses,
+                    bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
 
             bodyCount = solver.BodyCount;
             if (bodyCount == 0)
@@ -266,6 +283,28 @@ static class NBodySimulationDriver
             if (debugReadback && positions.Count == 0)
                 positions = solver.DownloadPositionsFromHost();
         }
+    }
+
+    static void TryLoadBodies(
+        CudaNBodySolver solver,
+        GraphicsDevice graphicsDevice,
+        Spread<Vector3> bodyPositions,
+        Spread<Vector3> bodyVelocities,
+        Spread<float> bodyMasses,
+        Stride.Graphics.Buffer? bodyPositionsBuffer,
+        Stride.Graphics.Buffer? bodyVelocitiesBuffer,
+        Stride.Graphics.Buffer? bodyMassesBuffer,
+        int loadBodyCount)
+    {
+        if (bodyPositionsBuffer != null && bodyVelocitiesBuffer != null && bodyMassesBuffer != null && loadBodyCount > 0)
+        {
+            solver.SetBodiesFromStrideBuffers(
+                graphicsDevice, bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
+            return;
+        }
+
+        if (bodyPositions.Count > 0)
+            solver.SetBodies(bodyPositions, bodyVelocities, bodyMasses);
     }
 
     static string FormatDeviceInfo(CudaNBodySolver solver)
@@ -323,7 +362,11 @@ public sealed class NBodyAllPairsSimulation : IDisposable
         Spread<float> bodyMasses,
         bool loadBodies,
         bool debugReadback = false,
-        float softening = 2f)
+        float softening = 2f,
+        Stride.Graphics.Buffer? bodyPositionsBuffer = null,
+        Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
+        Stride.Graphics.Buffer? bodyMassesBuffer = null,
+        int loadBodyCount = 0)
     {
         NBodySimulationDriver.Update(
             solver, NBodyPhysicsMode.AllPairs,
@@ -331,7 +374,8 @@ public sealed class NBodyAllPairsSimulation : IDisposable
             out initError, out deviceInfo, out positionAverage, out cornerBias,
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
-            softening, barnesHutTheta: 1f, barnesHutRebuildInterval: 4, gridResolution: 12);
+            softening, barnesHutTheta: 1f, barnesHutRebuildInterval: 4, gridResolution: 12,
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
     }
 
     public void Dispose() => solver.Dispose();
@@ -363,7 +407,11 @@ public sealed class NBodyBarnesHutSimulation : IDisposable
         bool debugReadback = false,
         float softening = 2f,
         float barnesHutTheta = 1.0f,
-        int barnesHutRebuildInterval = 4)
+        int barnesHutRebuildInterval = 4,
+        Stride.Graphics.Buffer? bodyPositionsBuffer = null,
+        Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
+        Stride.Graphics.Buffer? bodyMassesBuffer = null,
+        int loadBodyCount = 0)
     {
         NBodySimulationDriver.Update(
             solver, NBodyPhysicsMode.BarnesHut,
@@ -371,7 +419,8 @@ public sealed class NBodyBarnesHutSimulation : IDisposable
             out initError, out deviceInfo, out positionAverage, out cornerBias,
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
-            softening, barnesHutTheta, barnesHutRebuildInterval, gridResolution: 12);
+            softening, barnesHutTheta, barnesHutRebuildInterval, gridResolution: 12,
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
     }
 
     public void Dispose() => solver.Dispose();
@@ -414,7 +463,11 @@ public sealed class NBodyGridFieldSimulation : IDisposable
         float softening = 2f,
         int gridResolution = 12,
         int clusterDensityThreshold = 0,
-        int clusterGridResolution = 24)
+        int clusterGridResolution = 24,
+        Stride.Graphics.Buffer? bodyPositionsBuffer = null,
+        Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
+        Stride.Graphics.Buffer? bodyMassesBuffer = null,
+        int loadBodyCount = 0)
     {
         NBodySimulationDriver.UpdateGridField(
             solver,
@@ -425,7 +478,8 @@ public sealed class NBodyGridFieldSimulation : IDisposable
             out initError, out deviceInfo, out positionAverage, out cornerBias,
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, enabled, debugReadback,
-            softening, gridResolution, clusterDensityThreshold, clusterGridResolution);
+            softening, gridResolution, clusterDensityThreshold, clusterGridResolution,
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
     }
 
     public void Dispose() => solver.Dispose();
@@ -455,13 +509,18 @@ public sealed class NBodySimulation : IDisposable
         Spread<float> bodyMasses,
         bool loadBodies,
         bool debugReadback = false,
-        float softening = 2f)
+        float softening = 2f,
+        Stride.Graphics.Buffer? bodyPositionsBuffer = null,
+        Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
+        Stride.Graphics.Buffer? bodyMassesBuffer = null,
+        int loadBodyCount = 0)
     {
         inner.Update(
             out isGpuReady, out bodyCount, out positions, out positionsBuffer,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
             graphicsDevice, deltaTime, gravity, timeScale,
-            bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback, softening);
+            bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback, softening,
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
     }
 
     public void Dispose() => inner.Dispose();
