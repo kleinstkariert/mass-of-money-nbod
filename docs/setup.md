@@ -7,7 +7,7 @@
 | GPU | NVIDIA GeForce RTX 4080 Laptop (12 GB) |
 | Driver | Studio 610.62 |
 | CUDA | 13.3 |
-| Gamma | 7.2 |
+| Gamma | 7.2 / 7.3 |
 | VL.Nvidia.CUDA | 0.2.3 |
 
 ## CUDA Toolkit PATH
@@ -50,8 +50,10 @@ nuget install VL.Nvidia.CUDA
 
 Help patches: press **F1** → search `Nvidia.CUDA`.
 
-## Build order
+## Build order (developers)
 
-1. Validate standalone CUDA in `cuda/` (outside Gamma)
-2. Wire into Gamma via `src/VL.NBody.CUDA/`
+1. `scripts\build_deploy.ps1` → `lib\VL.NBody.CUDA.dll` (quit Gamma first)
+2. Optional regression: `scripts\validate_physics.ps1` (headless GPU check; not required for student patches)
 3. Test with patches in `gamma/tests/`
+
+Students: see the main [README](../README.md) — use the file reference to `lib\`, not NuGet, until the public package milestone is done.

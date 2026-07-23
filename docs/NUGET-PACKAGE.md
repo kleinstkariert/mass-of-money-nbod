@@ -1,5 +1,7 @@
 # NuGet package structure
 
+**Status:** packaging layout exists; **public / VL Nugets install is not acceptance-tested yet.** Supported workflow remains **Dependencies → Files → `lib\VL.NBody.CUDA.dll`**. See main README status checklist.
+
 Target: publishable **VL.NBody.CUDA** package per [Gray Book — Creating](https://thegraybook.vvvv.org/reference/extending/creating.html).
 
 ## Layout (`deployment/VL.NBody.CUDA/`)
