@@ -31,3 +31,5 @@ scripts/        Build and validation helpers
 ## Custom datasets
 
 Place Schaufler CSV files in `data/custom/` (gitignored). See `docs/dataset-schema.md`.
+
+Stabilization pin presets (student research value sets, not particle data): [`data/presets/`](data/presets/). Identity defaults keep current motion/FPS; Forbes anti-collapse set uses Expansion Model=1, H0≈0.027, Softening=30, Virial On Load. Details: [`docs/research-student-collapse-avoidance.md`](docs/research-student-collapse-avoidance.md).

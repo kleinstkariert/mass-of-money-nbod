@@ -16,6 +16,9 @@ static class NBodySimulationDriver
         out string deviceInfo,
         out Vector3 positionAverage,
         out float cornerBias,
+        out float scaleFactor,
+        out float meanRadiusRatio,
+        out float simulationTime,
         GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
@@ -32,17 +35,25 @@ static class NBodySimulationDriver
         Stride.Graphics.Buffer? bodyPositionsBuffer = null,
         Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
         Stride.Graphics.Buffer? bodyMassesBuffer = null,
-        int loadBodyCount = 0)
+        int loadBodyCount = 0,
+        int expansionModel = 0,
+        float expansionH0 = 0f,
+        float velocityDamping = 0f,
+        float centerPull = 0f,
+        float maxSpeed = 0f,
+        bool virialScaleOnLoad = false)
     {
         UpdateCore(
             solver, physicsMode,
             out isGpuReady, out bodyCount, out positions, out positionsBuffer,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
+            out scaleFactor, out meanRadiusRatio, out simulationTime,
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
             softening, barnesHutTheta, barnesHutRebuildInterval, gridResolution,
             stepSimulation: true,
-            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount,
+            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad);
     }
 
     public static void UpdateGridField(
@@ -64,6 +75,9 @@ static class NBodySimulationDriver
         out string deviceInfo,
         out Vector3 positionAverage,
         out float cornerBias,
+        out float scaleFactor,
+        out float meanRadiusRatio,
+        out float simulationTime,
         GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
@@ -81,7 +95,13 @@ static class NBodySimulationDriver
         Stride.Graphics.Buffer? bodyPositionsBuffer = null,
         Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
         Stride.Graphics.Buffer? bodyMassesBuffer = null,
-        int loadBodyCount = 0)
+        int loadBodyCount = 0,
+        int expansionModel = 0,
+        float expansionH0 = 0f,
+        float velocityDamping = 0f,
+        float centerPull = 0f,
+        float maxSpeed = 0f,
+        bool virialScaleOnLoad = false)
     {
         clusterCenters = Spread.Create<Vector3>();
         clusterDensities = Spread.Create<float>();
@@ -94,11 +114,13 @@ static class NBodySimulationDriver
             solver, NBodyPhysicsMode.GridMonopole,
             out isGpuReady, out bodyCount, out positions, out positionsBuffer,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
+            out scaleFactor, out meanRadiusRatio, out simulationTime,
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
             softening, barnesHutTheta: 1f, barnesHutRebuildInterval: 4, gridResolution,
             stepSimulation: enabled,
-            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount,
+            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad);
 
         initError = CudaNBodySolver.SanitizeInitError(initError);
 
@@ -182,6 +204,9 @@ static class NBodySimulationDriver
         out string deviceInfo,
         out Vector3 positionAverage,
         out float cornerBias,
+        out float scaleFactor,
+        out float meanRadiusRatio,
+        out float simulationTime,
         GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
@@ -199,7 +224,13 @@ static class NBodySimulationDriver
         Stride.Graphics.Buffer? bodyPositionsBuffer = null,
         Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
         Stride.Graphics.Buffer? bodyMassesBuffer = null,
-        int loadBodyCount = 0)
+        int loadBodyCount = 0,
+        int expansionModel = 0,
+        float expansionH0 = 0f,
+        float velocityDamping = 0f,
+        float centerPull = 0f,
+        float maxSpeed = 0f,
+        bool virialScaleOnLoad = false)
     {
         positions = Spread.Create<Vector3>();
         positionsBuffer = null;
@@ -207,12 +238,16 @@ static class NBodySimulationDriver
         deviceInfo = "";
         positionAverage = Vector3.Zero;
         cornerBias = 0f;
+        scaleFactor = 1f;
+        meanRadiusRatio = 1f;
+        simulationTime = 0f;
         var runtimeError = "";
 
         solver.PhysicsMode = physicsMode;
         solver.BarnesHutTheta = barnesHutTheta;
         solver.BarnesHutRebuildInterval = barnesHutRebuildInterval;
         solver.GridFieldResolution = gridResolution;
+        ApplyStabilizationSettings(solver, expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad);
 
         if (graphicsDevice == null)
         {
@@ -266,6 +301,9 @@ static class NBodySimulationDriver
             positionsBuffer = solver.PositionsBuffer;
             positionAverage = solver.ComputeMassCentroid();
             cornerBias = Vector3.Dot(positionAverage - solver.InitialCentroid, solver.CornerDirection);
+            scaleFactor = solver.ScaleFactor;
+            meanRadiusRatio = solver.MeanRadiusRatio;
+            simulationTime = solver.SimulationTime;
             deviceInfo = FormatDeviceInfo(solver);
             MaybeAppendPhysicsTrace(bodyCount, positionAverage, cornerBias, deviceInfo);
             if (debugReadback)
@@ -280,9 +318,35 @@ static class NBodySimulationDriver
                 CombineErrors(CombineErrors(initError, solver.LastError), runtimeError));
             deviceInfo = FormatDeviceInfo(solver);
             positionsBuffer ??= solver.PositionsBuffer;
+            scaleFactor = solver.ScaleFactor;
+            meanRadiusRatio = solver.MeanRadiusRatio;
+            simulationTime = solver.SimulationTime;
             if (debugReadback && positions.Count == 0)
                 positions = solver.DownloadPositionsFromHost();
         }
+    }
+
+    static void ApplyStabilizationSettings(
+        CudaNBodySolver solver,
+        int expansionModel,
+        float expansionH0,
+        float velocityDamping,
+        float centerPull,
+        float maxSpeed,
+        bool virialScaleOnLoad)
+    {
+        solver.ExpansionModel = expansionModel switch
+        {
+            1 => ExpansionModel.Linear,
+            2 => ExpansionModel.Exponential,
+            _ => ExpansionModel.None
+        };
+        solver.ExpansionH0 = Math.Max(0f, expansionH0);
+        // VL unconnected float often arrives as 0 — treat as identity (no damping).
+        solver.VelocityDamping = velocityDamping;
+        solver.CenterPull = centerPull;
+        solver.MaxSpeed = Math.Max(0f, maxSpeed);
+        solver.VirialScaleOnLoad = virialScaleOnLoad;
     }
 
     static void TryLoadBodies(
@@ -353,6 +417,9 @@ public sealed class NBodyAllPairsSimulation : IDisposable
         out string deviceInfo,
         out Vector3 positionAverage,
         out float cornerBias,
+        out float scaleFactor,
+        out float meanRadiusRatio,
+        out float simulationTime,
         GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
@@ -366,16 +433,24 @@ public sealed class NBodyAllPairsSimulation : IDisposable
         Stride.Graphics.Buffer? bodyPositionsBuffer = null,
         Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
         Stride.Graphics.Buffer? bodyMassesBuffer = null,
-        int loadBodyCount = 0)
+        int loadBodyCount = 0,
+        int expansionModel = 0,
+        float expansionH0 = 0f,
+        float velocityDamping = 0f,
+        float centerPull = 0f,
+        float maxSpeed = 0f,
+        bool virialScaleOnLoad = false)
     {
         NBodySimulationDriver.Update(
             solver, NBodyPhysicsMode.AllPairs,
             out isGpuReady, out bodyCount, out positions, out positionsBuffer,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
+            out scaleFactor, out meanRadiusRatio, out simulationTime,
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
             softening, barnesHutTheta: 1f, barnesHutRebuildInterval: 4, gridResolution: 12,
-            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount,
+            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad);
     }
 
     public void Dispose() => solver.Dispose();
@@ -396,6 +471,9 @@ public sealed class NBodyBarnesHutSimulation : IDisposable
         out string deviceInfo,
         out Vector3 positionAverage,
         out float cornerBias,
+        out float scaleFactor,
+        out float meanRadiusRatio,
+        out float simulationTime,
         GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
@@ -411,16 +489,24 @@ public sealed class NBodyBarnesHutSimulation : IDisposable
         Stride.Graphics.Buffer? bodyPositionsBuffer = null,
         Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
         Stride.Graphics.Buffer? bodyMassesBuffer = null,
-        int loadBodyCount = 0)
+        int loadBodyCount = 0,
+        int expansionModel = 0,
+        float expansionH0 = 0f,
+        float velocityDamping = 0f,
+        float centerPull = 0f,
+        float maxSpeed = 0f,
+        bool virialScaleOnLoad = false)
     {
         NBodySimulationDriver.Update(
             solver, NBodyPhysicsMode.BarnesHut,
             out isGpuReady, out bodyCount, out positions, out positionsBuffer,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
+            out scaleFactor, out meanRadiusRatio, out simulationTime,
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback,
             softening, barnesHutTheta, barnesHutRebuildInterval, gridResolution: 12,
-            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount,
+            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad);
     }
 
     public void Dispose() => solver.Dispose();
@@ -450,6 +536,9 @@ public sealed class NBodyGridFieldSimulation : IDisposable
         out string deviceInfo,
         out Vector3 positionAverage,
         out float cornerBias,
+        out float scaleFactor,
+        out float meanRadiusRatio,
+        out float simulationTime,
         GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
@@ -467,7 +556,13 @@ public sealed class NBodyGridFieldSimulation : IDisposable
         Stride.Graphics.Buffer? bodyPositionsBuffer = null,
         Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
         Stride.Graphics.Buffer? bodyMassesBuffer = null,
-        int loadBodyCount = 0)
+        int loadBodyCount = 0,
+        int expansionModel = 0,
+        float expansionH0 = 0f,
+        float velocityDamping = 0f,
+        float centerPull = 0f,
+        float maxSpeed = 0f,
+        bool virialScaleOnLoad = false)
     {
         NBodySimulationDriver.UpdateGridField(
             solver,
@@ -476,10 +571,12 @@ public sealed class NBodyGridFieldSimulation : IDisposable
             out readbackElementCount, out occupiedGridCells, out maxCellParticleCount, out effectiveClusterGridResolution,
             out clusterCenters, out clusterDensities,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
+            out scaleFactor, out meanRadiusRatio, out simulationTime,
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, enabled, debugReadback,
             softening, gridResolution, clusterDensityThreshold, clusterGridResolution,
-            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount,
+            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad);
     }
 
     public void Dispose() => solver.Dispose();
@@ -500,6 +597,9 @@ public sealed class NBodySimulation : IDisposable
         out string deviceInfo,
         out Vector3 positionAverage,
         out float cornerBias,
+        out float scaleFactor,
+        out float meanRadiusRatio,
+        out float simulationTime,
         GraphicsDevice graphicsDevice,
         float deltaTime,
         float gravity,
@@ -513,14 +613,22 @@ public sealed class NBodySimulation : IDisposable
         Stride.Graphics.Buffer? bodyPositionsBuffer = null,
         Stride.Graphics.Buffer? bodyVelocitiesBuffer = null,
         Stride.Graphics.Buffer? bodyMassesBuffer = null,
-        int loadBodyCount = 0)
+        int loadBodyCount = 0,
+        int expansionModel = 0,
+        float expansionH0 = 0f,
+        float velocityDamping = 0f,
+        float centerPull = 0f,
+        float maxSpeed = 0f,
+        bool virialScaleOnLoad = false)
     {
         inner.Update(
             out isGpuReady, out bodyCount, out positions, out positionsBuffer,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
+            out scaleFactor, out meanRadiusRatio, out simulationTime,
             graphicsDevice, deltaTime, gravity, timeScale,
             bodyPositions, bodyVelocities, bodyMasses, loadBodies, debugReadback, softening,
-            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount,
+            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad);
     }
 
     public void Dispose() => inner.Dispose();

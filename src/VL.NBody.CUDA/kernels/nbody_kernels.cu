@@ -52,18 +52,91 @@ extern "C" __global__ void update(
     float4* __restrict__ vel,
     const float4* __restrict__ acc,
     const int numBodies,
-    const float timeStep)
+    const float timeStep,
+    const int expansionModel,
+    const float H0,
+    const float simTime,
+    const float centerPull,
+    const float damping,
+    const float maxSpeed)
 {
+    // Identity (current behavior): expansionModel==0 or H0==0, centerPull==0,
+    // damping not in (0,1), maxSpeed<=0 → same as classic vel+=dt*acc; pos+=dt*vel.
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= numBodies)
         return;
 
-    vel[i].x += timeStep * acc[i].x;
-    vel[i].y += timeStep * acc[i].y;
-    vel[i].z += timeStep * acc[i].z;
-    pos[i].x += timeStep * vel[i].x;
-    pos[i].y += timeStep * vel[i].y;
-    pos[i].z += timeStep * vel[i].z;
+    float ax = acc[i].x;
+    float ay = acc[i].y;
+    float az = acc[i].z;
+
+    float x = pos[i].x;
+    float y = pos[i].y;
+    float z = pos[i].z;
+
+    // Group #2 center pull: a -= k * x (k=0 → no-op).
+    ax -= centerPull * x;
+    ay -= centerPull * y;
+    az -= centerPull * z;
+
+    // Group #1 comoving expansion: a = a_g / a(t)^3 - 2 H(t) v
+    if (expansionModel != 0 && H0 != 0.f)
+    {
+        float aScale = 1.f;
+        float Ht = 0.f;
+        if (expansionModel == 1)
+        {
+            // linear: a(t) = 1 + H0*t
+            aScale = fmaxf(1.0e-12f, 1.f + H0 * simTime);
+            Ht = H0 / aScale;
+        }
+        else if (expansionModel == 2)
+        {
+            // exponential: a(t) = exp(H0*t)
+            const float arg = fminf(fmaxf(H0 * simTime, -70.f), 70.f);
+            aScale = fmaxf(1.0e-12f, expf(arg));
+            Ht = H0;
+        }
+
+        const float invA3 = 1.f / (aScale * aScale * aScale);
+        ax = ax * invA3 - 2.f * Ht * vel[i].x;
+        ay = ay * invA3 - 2.f * Ht * vel[i].y;
+        az = az * invA3 - 2.f * Ht * vel[i].z;
+    }
+
+    float vx = vel[i].x + timeStep * ax;
+    float vy = vel[i].y + timeStep * ay;
+    float vz = vel[i].z + timeStep * az;
+
+    // Group #2 frame damping multiply (1 = off). Values in (0,1) damp.
+    const float damp = (damping > 0.f && damping < 1.f) ? damping : 1.f;
+    vx *= damp;
+    vy *= damp;
+    vz *= damp;
+
+    if (maxSpeed > 0.f)
+    {
+        const float v2 = vx * vx + vy * vy + vz * vz;
+        const float max2 = maxSpeed * maxSpeed;
+        if (v2 > max2)
+        {
+            const float s = maxSpeed * rsqrtf(v2 + 1.0e-12f);
+            vx *= s;
+            vy *= s;
+            vz *= s;
+        }
+    }
+
+    x += timeStep * vx;
+    y += timeStep * vy;
+    z += timeStep * vz;
+
+    vel[i].x = vx;
+    vel[i].y = vy;
+    vel[i].z = vz;
+    pos[i].x = x;
+    pos[i].y = y;
+    pos[i].z = z;
 }
 
 extern "C" __global__ void apply_impulses(

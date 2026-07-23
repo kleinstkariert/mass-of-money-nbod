@@ -1,0 +1,8 @@
+preset_id,description,expansion_model,expansion_model_int,H0,softening,velocity_damping,center_pull,max_speed,virial_scale_on_load,barnes_hut_theta,position_scale_ic,mass_model_ic,angular_scale_ic,notes
+current_identity,Exact current node behavior (FPS baseline),none,0,0,2,0,0,0,false,1.0,1,current,0,All stabilization off. Softening 2 matches library default; leave Gravity/TimeScale as in patch.
+forbes_stable_g1,Student final cross-check (no collapse observed),linear,1,0.027,30,0,0,0,true,0.5,20,log,0.03,Karasar/Ozalp/Cavusoglu best factorial. Apply position_scale/log/angular on CSV load side.
+forbes_candidate_early,Earlier G1 candidate (still collapsed late in long runs),linear,1,0.027,20,0,0,0,false,0.5,10,log,0.02,Use to compare vs forbes_stable_g1.
+anti_collapse_strong,Stronger expansion than student default,linear,1,0.05,30,0,0,0,true,0.5,20,log,0.03,If mean_radius_ratio keeps dropping below ~0.5.
+collapse_metaphor,Allow concentration (winner-takes-most reading),none,0,0,8,0,0.002,0,false,0.5,10,log,0.01,No expansion; mild center_pull. Softening mid.
+group2_damped_cloud,FMM-playground style calm cloud,none,0,0,2,0.982,0,0.62,false,1.0,1,current,0,Damping+max_speed like money_fmm_playground; no Hubble term.
+group2_framed,Keep cloud near origin without Hubble,none,0,0,2,0.99,0.001,0.5,false,1.0,1,current,0,Small center_pull — PDF warns positive pull can contract; keep tiny.

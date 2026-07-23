@@ -1,7 +1,7 @@
 # Research: student findings → anti-collapse controls for VL.NBody.CUDA
 
 **Date:** 2026-07-23  
-**Status:** research only — **no code changes** in this note  
+**Status:** **implemented** in VL.NBody.CUDA (same physics nodes, new identity-default pins). Preset tables: [`data/presets/`](../data/presets/). Adaptive softening still deferred (FPS).  
 **Question:** How can we implement student research and add variables so the N-body simulation does not (unwantedly) collapse?
 
 ---
@@ -150,7 +150,7 @@ Present in code today:
 
 ---
 
-## Recommended pin set for Gamma (potential code changes — not implemented)
+## Recommended pin set for Gamma (implemented — identity defaults)
 
 Priority order for **avoiding unwanted collapse** while keeping artistic control:
 

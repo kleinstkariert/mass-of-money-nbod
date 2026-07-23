@@ -53,6 +53,17 @@ sealed unsafe class CudaNBodySolver : IDisposable
     int gridClusterGridResolution;
     Vector3 initialCentroid;
     Vector3 cornerDirection;
+    float simulationTime;
+    float initialMeanRadius;
+    float lastMeanRadius;
+    float meanRadiusRatio = 1f;
+    ExpansionModel expansionModel = ExpansionModel.None;
+    float expansionH0;
+    float velocityDamping = 1f;
+    float centerPull;
+    float maxSpeed;
+    bool virialScaleOnLoad;
+    bool pendingVirialScale;
     readonly GCHandle[] launchArgHandles = new GCHandle[16];
     readonly nint[] launchArgPtrs = new nint[16];
     readonly GCHandle[] launchIndHandles = new GCHandle[16];
@@ -70,6 +81,52 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public int ClusterCount => gridField?.LastClusterCount ?? 0;
     public int OccupiedGridCells => gridField?.LastOccupiedCells ?? 0;
     public int MaxCellParticleCount => gridField?.LastMaxCellCount ?? 0;
+    public float SimulationTime => simulationTime;
+    public float ScaleFactor => Cosmology.ScaleFactor(simulationTime, expansionH0, expansionModel);
+    public float HubbleRate => Cosmology.ExpansionRate(simulationTime, expansionH0, expansionModel);
+    public float MeanRadiusRatio => meanRadiusRatio;
+    public float LastMeanRadius => lastMeanRadius;
+
+    public ExpansionModel ExpansionModel
+    {
+        get => expansionModel;
+        set => expansionModel = value;
+    }
+
+    /// <summary>Expansion rate H0. 0 = off (current Newtonian behavior).</summary>
+    public float ExpansionH0
+    {
+        get => expansionH0;
+        set => expansionH0 = Math.Max(0f, value);
+    }
+
+    /// <summary>Per-step velocity multiply in (0,1). &lt;=0 or &gt;=1 = off (identity).</summary>
+    public float VelocityDamping
+    {
+        get => velocityDamping;
+        set => velocityDamping = value;
+    }
+
+    /// <summary>a -= k * x. 0 = off. Positive k tends to contract toward origin.</summary>
+    public float CenterPull
+    {
+        get => centerPull;
+        set => centerPull = value;
+    }
+
+    /// <summary>Speed cap. &lt;=0 = unlimited.</summary>
+    public float MaxSpeed
+    {
+        get => maxSpeed;
+        set => maxSpeed = Math.Max(0f, value);
+    }
+
+    /// <summary>When true, rescale velocities toward virial Q≈1 on Load Bodies.</summary>
+    public bool VirialScaleOnLoad
+    {
+        get => virialScaleOnLoad;
+        set => virialScaleOnLoad = value;
+    }
 
     public void ForceAllPairsOnly(bool enabled)
         => physicsMode = enabled ? NBodyPhysicsMode.AllPairs : physicsMode;
@@ -363,7 +420,10 @@ sealed unsafe class CudaNBodySolver : IDisposable
         }
 
         UploadAll();
+        pendingVirialScale = virialScaleOnLoad;
         UpdateInitialCentroid();
+        simulationTime = 0f;
+        CaptureInitialMeanRadius();
 
         if (physicsMode == NBodyPhysicsMode.BarnesHut)
             EnsureBarnesHutCapacity();
@@ -421,6 +481,139 @@ sealed unsafe class CudaNBodySolver : IDisposable
     {
         initialCentroid = ComputeMassCentroid();
         cornerDirection = ComputeCornerDirection();
+    }
+
+    void CaptureInitialMeanRadius()
+    {
+        initialMeanRadius = ComputeMeanRadiusFromHostPos();
+        lastMeanRadius = initialMeanRadius;
+        meanRadiusRatio = 1f;
+    }
+
+    float ComputeMeanRadiusFromHostPos()
+    {
+        if (bodyCount <= 0 || hostPos.Length < bodyCount)
+            return 0f;
+        var center = initialCentroid;
+        double sum = 0;
+        for (var i = 0; i < bodyCount; i++)
+        {
+            var dx = hostPos[i].x - center.X;
+            var dy = hostPos[i].y - center.Y;
+            var dz = hostPos[i].z - center.Z;
+            sum += Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+        return (float)(sum / bodyCount);
+    }
+
+    /// <summary>Reuse positions already read back for rendering — no extra GPU transfer.</summary>
+    public void UpdateMeanRadiusFromRenderHost()
+    {
+        if (bodyCount <= 0 || hostRender.Length < bodyCount)
+            return;
+
+        var center = ComputeMassCentroidFromRenderHost();
+        double sum = 0;
+        for (var i = 0; i < bodyCount; i++)
+        {
+            var d = hostRender[i] - center;
+            sum += d.Length();
+        }
+
+        lastMeanRadius = (float)(sum / bodyCount);
+        meanRadiusRatio = initialMeanRadius > 1e-8f
+            ? lastMeanRadius / initialMeanRadius
+            : 1f;
+    }
+
+    Vector3 ComputeMassCentroidFromRenderHost()
+    {
+        if (bodyCount <= 0)
+            return Vector3.Zero;
+        var sum = Vector3.Zero;
+        var totalMass = 0f;
+        for (var i = 0; i < bodyCount; i++)
+        {
+            var m = hostPos.Length > i ? hostPos[i].w : 1f;
+            sum += hostRender[i] * m;
+            totalMass += m;
+        }
+        return totalMass > 0f ? sum / totalMass : Vector3.Zero;
+    }
+
+    /// <summary>Rescale host velocities toward virial Q=2K/|U| ≈ 1 (Group #1). Sampled for large N.</summary>
+    void ApplyVirialVelocityScaling(float gravity, float softening, float targetQ = 1f)
+    {
+        if (bodyCount < 2 || hostVel.Length < bodyCount || hostPos.Length < bodyCount)
+            return;
+
+        double K = 0;
+        for (var i = 0; i < bodyCount; i++)
+        {
+            var m = hostPos[i].w;
+            var vx = hostVel[i].x;
+            var vy = hostVel[i].y;
+            var vz = hostVel[i].z;
+            K += 0.5 * m * (vx * vx + vy * vy + vz * vz);
+        }
+
+        var U = EstimateSoftenedPotential(gravity, softening);
+        if (K <= 0 || !double.IsFinite(K) || U == 0 || !double.IsFinite(U) || targetQ <= 0f)
+            return;
+
+        var lam = Math.Sqrt((targetQ * Math.Abs(U)) / (2.0 * K));
+        lam = Math.Clamp(lam, 0.1, 10.0);
+        var s = (float)lam;
+        for (var i = 0; i < bodyCount; i++)
+        {
+            hostVel[i].x *= s;
+            hostVel[i].y *= s;
+            hostVel[i].z *= s;
+        }
+    }
+
+    double EstimateSoftenedPotential(float gravity, float softening)
+    {
+        var eps2 = softening * softening;
+        const int maxExact = 4096;
+        const int samplePairs = 200_000;
+
+        if (bodyCount <= maxExact)
+        {
+            double U = 0;
+            for (var i = 0; i < bodyCount - 1; i++)
+            {
+                var mi = hostPos[i].w;
+                for (var j = i + 1; j < bodyCount; j++)
+                {
+                    var dx = hostPos[j].x - hostPos[i].x;
+                    var dy = hostPos[j].y - hostPos[i].y;
+                    var dz = hostPos[j].z - hostPos[i].z;
+                    var dist = Math.Sqrt(dx * dx + dy * dy + dz * dz + eps2);
+                    if (dist > 0)
+                        U -= gravity * mi * hostPos[j].w / dist;
+                }
+            }
+            return U;
+        }
+
+        var totalPairs = (long)bodyCount * (bodyCount - 1) / 2;
+        var samples = (int)Math.Min(samplePairs, totalPairs);
+        var rng = new Random(42);
+        double sum = 0;
+        for (var s = 0; s < samples; s++)
+        {
+            var i = rng.Next(bodyCount);
+            var j = rng.Next(bodyCount - 1);
+            if (j >= i) j++;
+            var dx = hostPos[j].x - hostPos[i].x;
+            var dy = hostPos[j].y - hostPos[i].y;
+            var dz = hostPos[j].z - hostPos[i].z;
+            var dist = Math.Sqrt(dx * dx + dy * dy + dz * dz + eps2);
+            if (dist > 0)
+                sum -= gravity * hostPos[i].w * hostPos[j].w / dist;
+        }
+        return sum / samples * totalPairs;
     }
 
     Vector3 ComputeCornerDirection()
@@ -502,6 +695,13 @@ sealed unsafe class CudaNBodySolver : IDisposable
         if (dt <= 0f || gravity <= 0f)
             return;
 
+        if (pendingVirialScale)
+        {
+            ApplyVirialVelocityScaling(gravity, softening);
+            UploadAll();
+            pendingVirialScale = false;
+        }
+
         var blocks = (uint)((bodyCount + BlockSize - 1) / BlockSize);
         var threads = (uint)BlockSize;
         var shared = (uint)(BlockSize * Float4Bytes);
@@ -549,10 +749,19 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         int bodyN = bodyCount;
         float timeStep = dt;
+        int expModel = (int)expansionModel;
+        float h0 = expansionH0;
+        float tSim = simulationTime;
+        float pull = centerPull;
+        float damp = velocityDamping;
+        float vmax = maxSpeed;
         nint dVel = velDevice;
         nint dAcc2 = accDevice;
         Launch(updateKernel, blocks, threads, 0,
-            posDevice, dVel, dAcc2, bodyN, timeStep);
+            posDevice, dVel, dAcc2, bodyN, timeStep,
+            expModel, h0, tSim, pull, damp, vmax);
+
+        simulationTime += dt;
     }
 
     void LaunchAllPairsForces(uint blocks, uint threads, uint shared, float gravity, float softening)
@@ -687,6 +896,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
             renderBuffer.Upload(renderDevice, hostRender, bodyCount);
             renderPath = "command-list-upload";
             lastError = "";
+            UpdateMeanRadiusFromRenderHost();
         }
         catch (Exception ex)
         {
