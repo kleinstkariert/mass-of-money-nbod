@@ -1,6 +1,6 @@
 # Performance outcomes (Jul 2026)
 
-Headless sandbox and Gamma patches on RTX 4080-class GPU, Gamma 7.2, `scripts\build_deploy.ps1` deploy.
+Headless sandbox and Gamma patches on RTX 4080-class GPU, **Gamma 7.3** (also 7.2), `scripts\build_deploy.ps1` deploy.
 
 ## Three physics nodes — separate patches
 
@@ -9,8 +9,9 @@ Each algorithm has its own test patch under `gamma/tests/`:
 | Patch | Node | GridSpread count | Bodies (N) | Notes |
 |-------|------|------------------|------------|-------|
 | `GPU_NBodyDirectPair_StrideFuseTest.vl` | `NBodyAllPairsSimulation` | 45×45×45 | **91 125** | Highest accuracy; best for moderate N |
-| `GPU_NBodyGridFiled_StrideFuseTest.vl` | `NBodyGridFieldSimulation` | 66×66×66 | **287 496** | Fastest of the three; default `Grid Resolution` = 12 |
+| `GPU_NBodyGridFiled_StrideFuseTest.vl` | `NBodyGridFieldSimulation` | 66×66×66 | **287 496** | Fastest of the three; default `Grid Resolution` = 12 — **recommend for demos** |
 | `GPU_NBodybarneshut_StrideFuseTest.vl` | `NBodyBarnesHutSimulation` | 36×36×36 | **46 656** | Slowest by far at comparable visual quality |
+| `GPU_NBodyGridFiled_LoadCSV.vl` | `NBodyGridFieldSimulation` + `NBodyCsvBufferLoader` | CSV | **~200k** | Forbes demo: `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv` |
 
 Legacy combined patch: `GPU_StrideFuseTest.vl` (older single-node workflow).
 
@@ -29,6 +30,7 @@ Legacy combined patch: `GPU_StrideFuseTest.vl` (older single-node workflow).
 - Full Morton sort + tree rebuild pipeline is heavy per frame (many kernel launches).
 - `Barnes Hut Rebuild Interval` > 1 reduces rebuild cost; `Barnes Hut Theta` trades accuracy for speed.
 - CUB radix sort (`bh_cub_sort.dll`) required for reasonable sort; falls back to GPU bitonic if missing.
+- Headless COM / corner-collapse gate: `scripts\validate_physics.ps1` (see `docs/barnes-hut.md`).
 
 ### Grid monopole
 
@@ -36,10 +38,16 @@ Legacy combined patch: `GPU_StrideFuseTest.vl` (older single-node workflow).
 - Far-field: cell monopoles.
 - Approximate — can diverge from all-pairs under aggressive gravity/time scale; sandbox `--grid-stability` compares expansion vs all-pairs.
 - Higher `Grid Resolution` → smoother field, more work per frame (not yet benchmarked in Gamma).
+- Optional stabilization pins (Expansion H0, damping, …) default to identity — see `data/presets/` and `docs/research-student-collapse-avoidance.md`.
 
 ### All-pairs
 
 - O(N²) — scales to ~100k in patch; collapses beyond that on consumer GPUs.
+
+### CSV load
+
+- Prefer `NBodyCsvBufferLoader` for large Forbes-style files.
+- Tracked demo: `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv` via `GPU_NBodyGridFiled_LoadCSV.vl`.
 
 ## CUDA / deploy
 

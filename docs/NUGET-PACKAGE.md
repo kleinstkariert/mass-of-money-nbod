@@ -19,7 +19,7 @@ docs/README.md            # package readme (shown on nuget.org)
 
 | Item | Status on `feature/nuget-package` |
 |------|-----------------------------------|
-| `.nuspec` + `.vl` pair | Updated to Gamma 7.2 / VL.Core 2025.7.2 |
+| `.nuspec` + `.vl` pair | Updated to Gamma 7.2 / 7.3 / VL.Core 2025.7.2 lineage |
 | `lib/` TFM path | `net8.0-windows` (matches csproj) |
 | Native `bh_cub_sort.dll` | Added under `runtimes/win-x64/native/` |
 | Help patches | `Explanation_PhysicsAlgorithms`, `HowTo_InitialConditions` |

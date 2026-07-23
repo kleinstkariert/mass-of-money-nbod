@@ -2,14 +2,17 @@
 
 Rules and conventions for Cursor agents working on this repo with the project owner.
 
+Also follow Schaufler communication rules: label **requirement** | **verified fact** | **technical suggestion**; do not normatively downgrade owner requirements.
+
 ---
 
 ## Project goals (non-negotiable)
 
-- **GPU CUDA N-body** in **vvvv Gamma 7.2** for Schaufler *Mass of Money*.
-- Large datasets (10k–500k+ bodies), real-time pins: gravity, time scale, impulses, softening.
+- **GPU CUDA N-body** in **vvvv Gamma 7.3** (also 7.2) for Schaufler *Mass of Money*.
+- Large datasets (10k–500k+ bodies), real-time pins: gravity, time scale, softening (+ optional stabilization).
 - Fuse renders from `Positions Buffer` (Stride `Buffer<Vector3>`).
 - **No CPU-only simulation paths** unless user explicitly requests.
+- **File reference** to `lib\VL.NBody.CUDA.dll` until public NuGet is acceptance-tested — do **not** tell students to install NuGet yet.
 
 ---
 
@@ -18,28 +21,32 @@ Rules and conventions for Cursor agents working on this repo with the project ow
 | Item | Value |
 |------|-------|
 | GPU | RTX 4080 Laptop, CUDA 13.3, sm_89 |
-| Gamma | 7.2 — quit before DLL rebuild |
-| DLL | `lib\VL.NBody.CUDA.dll` (file reference in patch) |
-| Build | `scripts\build_nbody_ptx.ps1` then `dotnet build src\VL.NBody.CUDA\VL.NBody.CUDA.csproj -c Release` |
+| Gamma | **7.3** validated / **7.2** OK — quit before DLL rebuild |
+| DLL | `lib\VL.NBody.CUDA.dll` + `lib\bh_cub_sort.dll` (file reference) |
+| Build | `scripts\build_deploy.ps1` (preferred) |
 | CUDA 13 | Do **not** use removed `cuD3D11SetDirect3DDevice` |
+| Demo CSV | `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv` |
+| Credits | [`CREDITS.md`](../CREDITS.md) — do not overwrite parallel credit work |
 
 ---
 
 ## Git & commits
 
-- **Only commit when user asks** (or session explicitly says "commit and push").
-- **On commit:** update `docs/agent-handoff.md` + append phase to `docs/session-review-2026-06.md` (or current month file).
-- Never force-push `master`.
+- **Only commit when user asks** (this docs-audit task explicitly asks to commit and push).
+- Never force-push `master` / `main`.
 - Commit message: why, not just what.
 - `lib/*.dll` is gitignored — user rebuilds locally.
+- Prefer not fighting sibling agents on `CREDITS.md` / tracked Forbes CSV — align references only.
 
 ---
 
 ## Gamma patch rules
 
-- **Do not edit** `gamma/tests/*.vl` without permission.
+- **Do not edit** `gamma/tests/*.vl` / `gamma/design/*.vl` without permission.
 - **One link** from `Positions Buffer` → Fuse `BufferIn` (no fan-out to ReadBack).
 - **Do not** wire `Body Count` → `ReadBackVec3` count (startup crash).
+- Prefer documenting paths over changing patches.
+- Prefer demo patches: `GPU_NBodyGridFiled_StrideFuseTest.vl` / `GPU_NBodyGridFiled_LoadCSV.vl`.
 - Document wiring in `docs/gamma-integration.md` when changed.
 
 ---
@@ -48,20 +55,19 @@ Rules and conventions for Cursor agents working on this repo with the project ow
 
 | Change | Required before "done" |
 |--------|------------------------|
-| New kernel / solver path | PTX + DLL build succeeds |
-| Barnes–Hut | Run `scripts\validate_physics.ps1` (grid N≥4096); then Gamma visual |
+| New kernel / solver path | `build_deploy.ps1` succeeds |
+| Barnes–Hut | Run `scripts\validate_physics.ps1`; then Gamma visual |
 | Render path | Fuse shows non-zero positions; `Init Error` empty |
 | Performance claim | User fps or documented benchmark |
+| Stabilization pins | Identity defaults must keep classic Newtonian when unset |
 
 **Automated physics test (no Gamma):**
 
 ```powershell
-scripts\validate_physics.ps1 4096 8192 16384
+.\scripts\validate_physics.ps1 4096 8192 16384
 ```
 
-Exit 0 = BH trajectory matches all-pairs on grid datasets (120 steps). Per-body accel error is high (θ approximation) — compare **centroid delta**, not maxRelErr.
-
-**Gamma patch:** `gamma/tests/GPU_StrideFuseTest.vl` has `Average` on readback positions — if centroid drifts toward a corner under `barnes-hut`, physics is still wrong. Agents **must not edit the patch** unless asked; cannot read IOBox values without running Gamma.
+Exit 0 = BH trajectory matches all-pairs on grid datasets. Per-body accel error is high (θ approximation) — compare **centroid / COM**, not maxRelErr.
 
 ---
 
@@ -70,8 +76,9 @@ Exit 0 = BH trajectory matches all-pairs on grid datasets (120 steps). Per-body 
 When fixing non-trivial bugs:
 
 1. Add `docs/error-reports/<short-name>.md` (symptom, cause, fix, validation).
-2. Update `docs/agent-handoff.md` or topic doc (`barnes-hut.md`, `gamma-integration.md`).
+2. Update `docs/agent-handoff.md` or topic doc.
 3. Note rollback commit if applicable.
+4. Keep student-facing [`setup.md`](setup.md) and root [`README.md`](../README.md) aligned on Gamma version, file-ref vs NuGet, and demo CSV path.
 
 ---
 
@@ -84,52 +91,23 @@ When fixing non-trivial bugs:
 
 ---
 
-## Suggested Cursor skills (general — any project call)
+## Suggested Cursor skills
 
 | Skill | Trigger | Behavior |
 |-------|---------|----------|
-| **commit-handoff** | User asks to commit | `git status`/`diff`/`log` → commit → update `agent-handoff.md` + session review |
+| **commit-handoff** | User asks to commit | `git status`/`diff`/`log` → commit → update `agent-handoff.md` if state changed |
 | **gamma-patch-readonly** | Any Gamma work | Never edit `*.vl` unless user explicitly asks |
-| **cuda-rebuild** | After `.cu` / solver change | Run `build_nbody_ptx.ps1` + `dotnet build -c Release`; remind quit Gamma |
-| **physics-validate** | Barnes–Hut or solver changes | Run `scripts\validate_physics.ps1` before declaring done |
+| **cuda-rebuild** | After `.cu` / solver change | `build_deploy.ps1`; remind quit Gamma |
+| **physics-validate** | Barnes–Hut or solver changes | `scripts\validate_physics.ps1` before declaring done |
 
-## Suggested Cursor skills (this project)
-
-### 1. `mass-of-money-nbod` (project skill)
-
-- Read first: `docs/PROJECT-BRIEF.md`, `docs/agent-handoff.md`
-- Architecture: `CudaNBodySolver`, `NBodySimulation`, embedded cubin
-- Benchmarks: 50k ~60 fps, 100k ~30 fps (O(N²) baseline)
-
-### 2. `vvvv-gamma-stride-fuse`
-
-- Fuse `BufferIn` wiring, Stride `GraphicsDevice` pin
-- File reference vs NuGet for local DLL
-- Common errors: `Init Error`, purple nodes, handle not found
-
-### 3. `cuda-nbody-build`
-
-- `scripts/build_nbody_ptx.ps1`, vcvars + nvcc 13.3
-- Embedded `nbody_kernels.cubin` in assembly
-- sm_89 for RTX 4080
-
-### 4. `barnes-hut-validate`
-
-- Karras LBVH reference checks (`determine_range`, `find_split`)
-- θ = 0.75, switch threshold 4096
-- Mandatory BH vs all-pairs diff before enabling by default
-
-### 5. `gamma-session-handoff`
-
-- Template for end-of-session: state, commits, open bugs, test steps
-- Points to error-reports and transcript id
+Project skills (if installed): `schaufler-gamma-vl`, `schaufler-gamma-cuda-stride`, `schaufler-csv-features`, `schaufler-agent-communication-rules`.
 
 ---
 
 ## Session start checklist (agent)
 
-1. Read `docs/agent-handoff.md` + relevant error report.
-2. `git log -5` + `git status`.
+1. Read `docs/agent-handoff.md` + relevant error report / research doc.
+2. `git log -5` + `git status` (expect `feature/nuget-package` while NuGet is open).
 3. Confirm user's immediate goal (fix / feature / docs / commit).
 4. Rebuild only if `.cu` or `.cs` changed since last build.
 

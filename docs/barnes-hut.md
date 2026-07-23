@@ -1,8 +1,8 @@
-# Barnes–Hut implementation plan
+# Barnes–Hut (Karras LBVH)
 
-**Status:** wired (Karras LBVH, opt-in via `Use Barnes Hut` pin)  
+**Status (Jul 2026):** Implemented as dedicated node `NBodyBarnesHutSimulation`; headless regression via `scripts\validate_physics.ps1`. In Gamma, BH is currently the **slowest** of the three algorithms at the body counts in `gamma/tests/` — prefer **GridField** for large demos ([`PERFORMANCE-OUTCOMES.md`](PERFORMANCE-OUTCOMES.md)).  
 **Reference:** `cuda/reference/DynamicPar_NlogN/` (octree, dynamic parallelism — do not port DP verbatim)  
-**Current physics:** `kernels/nbody_kernels.cu` — tiled O(N²), BLOCK=256  
+**All-pairs kernels:** `kernels/nbody_kernels.cu` — tiled O(N²), BLOCK=256
 
 ### External references (no third-party BH library)
 
@@ -27,18 +27,18 @@ User benchmark on RTX 4080 (O(N²)):
 | 50k | ~60 |
 | 100k | ~30 |
 
-Barnes–Hut (θ ≈ 0.5–0.75) should improve scaling toward 500k+ for Mass of Money datasets.
+Barnes–Hut (θ ≈ 0.5–0.75) should improve scaling toward 500k+ for Mass of Money datasets — **not yet realized in Gamma FPS** vs GridField; treat BH as accuracy/algorithm option, not the speed path today.
 
 ---
 
-## Approach (target)
+## Approach (shipped)
 
-Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). Prefer:
+Avoid CUDA **dynamic parallelism** from the reference. Current design:
 
-1. **Morton-ordered linear BVH** (Karras-style) or **flat octree array**
+1. **Morton-ordered linear BVH** (Karras-style)
 2. GPU kernels: bounds → morton → sort → build tree → traverse per body
-3. Reuse existing `float4` pos/vel/acc buffers and `update` / `pack_positions` kernels
-4. Solver selects algorithm via **`Use Barnes Hut`** pin (default off → all-pairs)
+3. Reuse `float4` pos/vel/acc buffers and `update` / `pack_positions`
+4. Dedicated **`NBodyBarnesHutSimulation`** node (pins: Barnes Hut Theta, Rebuild Interval)
 
 ---
 
@@ -46,9 +46,9 @@ Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). 
 
 | Reference (`DynamicPar_NlogN`) | Our port |
 |-------------------------------|----------|
-| `MAX_DISTANCE` (θ) | Pin or constant `theta` (~0.75) |
+| `MAX_DISTANCE` (θ) | Pin `Barnes Hut Theta` (~0.75; student research often used 0.5) |
 | `Bhtree` octree + `recinsert` | Flat `BhNode[]` on device |
-| `interactInTree` | `bh_calculate_forces` per thread |
+| `interactInTree` | `bh_calculate_forces` / warp variant |
 | `body` double precision | Keep `float4` + softening pin |
 
 ---
@@ -62,8 +62,10 @@ Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). 
 | `BarnesHutSolver.cs` | Morton sort (CPU tie-break), tree build, BH dispatch |
 | `NBodyPhysicsValidation.cs` | Headless BH vs all-pairs test API |
 | `scripts/validate_physics.ps1` | Automated regression (no Gamma) |
-| `CudaNBodySolver.cs` | Auto-switch by body count |
-| `scripts/build_nbody_ptx.ps1` | Build all `.cu` → cubin/ptx |
+| `CudaNBodySolver.cs` | Solver orchestration |
+| `scripts/build_nbody_ptx.ps1` / `build_deploy.ps1` | Build cubin + deploy DLLs |
+
+Native: `lib/bh_cub_sort.dll` (CUB radix sort) — required for reasonable BH sort at 40k+.
 
 ---
 
@@ -71,28 +73,27 @@ Avoid CUDA **dynamic parallelism** from the reference (fragile, hard to debug). 
 
 ### Phase 1
 - [x] Plan doc
-- [x] `bh_reduce_bounds` — per-block AABB reduction
-- [x] `bh_morton_codes` — 30-bit morton per body
-- [x] `bh_bitonic_step` + `bh_build_links` — sort morton + Karras LBVH
-- [x] `bh_calculate_forces` — stack traversal over binary tree
-- [x] Solver switch by body count (≥4096 → Barnes–Hut)
+- [x] Bounds / Morton / bitonic + Karras LBVH / force kernels
 - [x] Fix Karras `determine_range` / `find_split` (see error report)
 - [x] Morton tie-break via CPU sort (grid datasets)
 - [x] Automated validation `scripts/validate_physics.ps1`
-- [ ] User Gamma retest @ 50k + patch Average centroid
+- [x] Dedicated Gamma node + `GPU_NBodybarneshut_StrideFuseTest.vl`
+- [ ] Further Gamma FPS / quality tuning at 50k–200k
 
-### Phase 2 (Phase A — fast BH)
-- [x] CUB radix Morton sort (`bh_cub_sort.dll` + static temp buffer)
-- [x] Parallel `bh_aggregate_pass` (log N GPU passes)
+### Phase 2
+- [x] CUB radix Morton sort (`bh_cub_sort.dll`)
+- [x] Parallel `bh_aggregate_pass`
 - [x] Warp-stack `bh_calculate_forces_warp`
-- [x] Headless benchmark: `NBodyValidate --bench 50000 100000`
-- [ ] CUDA Graph capture for BH pipeline (deferred)
-- [ ] Tune θ / leaf size for 100k–500k
+- [x] Headless benchmark: `NBodyValidate --bench`
+- [ ] CUDA Graph capture (deferred)
+- [ ] Tune θ / leaf size for 100k–500k in Gamma
 
 ---
 
 ## Validation
 
-1. N=1024 ring: BH vs all-pairs — max position drift < ε per 100 steps
-2. N=50k: FPS ≥ current O(N²) path
-3. Gamma: same `Positions Buffer` / Fuse wiring unchanged
+1. `.\scripts\validate_physics.ps1` — COM / corner-collapse gate
+2. Gamma: `GPU_NBodybarneshut_StrideFuseTest.vl` — Fuse cloud, empty `Init Error`
+3. Corner-collapse history: [`error-reports/barnes-hut-corner-collapse.md`](error-reports/barnes-hut-corner-collapse.md)
+
+**Jul 2026 product note:** Do not prioritize BH performance fixes until GridField and all-pairs paths are settled for the artwork.

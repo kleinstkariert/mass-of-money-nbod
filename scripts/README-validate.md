@@ -46,4 +46,4 @@ Set env var before starting Gamma:
 NBODY_TRACE_PATH=C:\path\to\artifacts\gamma-trace.tsv
 ```
 
-`NBodySimulation` appends centroid + corner bias each frame (new pins: `Position Average`, `Corner Bias` — optional, no patch edit required for trace).
+`NBodySimulation` / Barnes–Hut nodes append centroid + corner bias each frame when tracing (pins: `Position Average`, `Corner Bias` — optional).

@@ -15,10 +15,12 @@
 
 ## vvvv gamma
 
-- [VL.Nvidia.CUDA on NuGet](https://www.nuget.org/packages/VL.Nvidia.CUDA)
+- [VL.Nvidia.CUDA on NuGet](https://www.nuget.org/packages/VL.Nvidia.CUDA) — interop reference only
 - [Forum: VL.Nvidia.CUDA](https://forum.vvvv.org/t/vl-nvidia-cuda/24129)
 - [Managing NuGets (Gray Book)](https://thegraybook.vvvv.org/reference/hde/managing-nugets.html)
 - [Writing nodes using C#](https://thegraybook.vvvv.org/reference/extending/writing-nodes.html)
+- This library: **file reference** to `lib\VL.NBody.CUDA.dll` until public package is ready — [`setup.md`](setup.md) · [`NUGET-PACKAGE.md`](NUGET-PACKAGE.md)
+- Demo CSV: `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv`
 
 ## Upstream (future contribution target)
 

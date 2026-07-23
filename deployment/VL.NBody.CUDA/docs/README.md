@@ -1,10 +1,12 @@
 # VL.NBody.CUDA
 
-GPU N-body simulation for **vvvv Gamma 7.2** (Mass of Money / Schaufler).
+GPU N-body simulation for **vvvv Gamma 7.2 / 7.3** (Mass of Money / Schaufler).
+
+**Package status:** binary NuGet layout exists; **public / VL Nugets install is not acceptance-tested yet.** Until then, prefer a **file reference** to a built `VL.NBody.CUDA.dll` from the repo `lib\` folder. See repo [`docs/NUGET-PACKAGE.md`](https://github.com/kleinstkariert/mass-of-money-nbod/blob/feature/nuget-package/docs/NUGET-PACKAGE.md) and [`docs/setup.md`](https://github.com/kleinstkariert/mass-of-money-nbod/blob/feature/nuget-package/docs/setup.md).
 
 ## Requirements
 
-- vvvv **gamma 7.2** (VL.Core **2025.7.2**)
+- vvvv **gamma 7.2 or 7.3** (VL.Core **2025.7.2** lineage)
 - NVIDIA GPU with CUDA driver
 - Windows x64
 
@@ -14,11 +16,11 @@ GPU N-body simulation for **vvvv Gamma 7.2** (Mass of Money / Schaufler).
 |------|-----------|-------------|
 | `NBodyAllPairsSimulation` | Direct O(N²) CUDA | Accurate, up to ~100k bodies |
 | `NBodyGridFieldSimulation` | Uniform grid + near-field | Fastest; large counts (~300k+ tested) |
-| `NBodyBarnesHutSimulation` | LBVH Barnes–Hut | Work in progress; currently slowest |
+| `NBodyBarnesHutSimulation` | LBVH Barnes–Hut | Available; currently slowest in Gamma demos |
 
 `NBodySimulation` is a legacy alias for all-pairs.
 
-See [PERFORMANCE-OUTCOMES.md](https://github.com/kleinstkariert/mass-of-money-nbod/blob/master/docs/PERFORMANCE-OUTCOMES.md) for Jul 2026 benchmarks and known issues.
+See [PERFORMANCE-OUTCOMES.md](https://github.com/kleinstkariert/mass-of-money-nbod/blob/feature/nuget-package/docs/PERFORMANCE-OUTCOMES.md) for Jul 2026 benchmarks and known issues.
 
 ## Initial conditions
 
@@ -26,22 +28,29 @@ See [PERFORMANCE-OUTCOMES.md](https://github.com/kleinstkariert/mass-of-money-nb
 |------|-------------|
 | `SphereSpread` | Uniform points in a sphere |
 | `TorusSpread` | Uniform points in a torus (donut) |
-| `NBodyCsvLoader` | Load CSV position/velocity/mass |
+| `NBodyCsvBufferLoader` | Load CSV → GPU buffers (preferred for large data) |
+| `NBodyCsvLoader` | Load CSV → spreads (legacy) |
+
+Demo dataset in repo: `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv`. Credits: [`CREDITS.md`](https://github.com/kleinstkariert/mass-of-money-nbod/blob/feature/nuget-package/CREDITS.md).
+
+## Stabilization pins (optional)
+
+Expansion Model / H0, Velocity Damping, Center Pull, Max Speed, Virial Scale On Load — **identity defaults** leave classic Newtonian behavior. Presets: `data/presets/`.
 
 ## Barnes–Hut pins
 
-- **Barnes Hut Theta** — Opening angle (0.5 accurate, 1.0+ faster/coarser). Controls traversal approximation, not tree resolution.
-- **Barnes Hut Rebuild Interval** — Rebuild tree every N frames (1 = every frame). Higher = faster, staler tree.
+- **Barnes Hut Theta** — Opening angle (0.5 accurate, 1.0+ faster/coarser).
+- **Barnes Hut Rebuild Interval** — Rebuild tree every N frames (1 = every frame).
 
 ## Grid pins
 
-- **Grid Resolution** — Cells per axis (4–32, default 12). Total cells = res³. Higher = smoother, slower.
+- **Grid Resolution** — Cells per axis (4–32, default 12). Total cells = res³.
 
 ## CUDA approach
 
 - Embedded `nbody_kernels.cubin` in the managed DLL
 - Optional `bh_cub_sort.dll` (CUB radix sort) shipped in `runtimes/win-x64/native/`
-- D3D11 CUDA interop for zero-copy Stride render buffers
+- Render path: pack + CommandList upload (CUDA–D3D11 zero-copy attempted with fallback)
 
 ## Links
 

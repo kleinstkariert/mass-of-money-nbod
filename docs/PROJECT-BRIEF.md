@@ -1,69 +1,68 @@
-# Mass of Money — project brief
+# Project brief — Mass of Money N-body
 
-**Repo:** `mass-of-money-nbod` (private)  
-**Gamma:** 7.2 — `C:\Program Files\vvvv\vvvv_gamma_7.2-win-x64`  
+**Repo:** `mass-of-money-nbod`  
+**Branch (packaging):** `feature/nuget-package`  
+**Gamma:** **7.3** validated (also **7.2**)  
 **GPU:** RTX 4080 Laptop, CUDA 13.3, Studio 610.62  
+**Credits:** [`CREDITS.md`](../CREDITS.md)
 
 ## End goal
 
-GPU N-body simulation fed by **large datasets** (xyz, mass, velocity, impulses on data change).  
-**Gamma** controls look (Fuse/Stride) and animation (gravity, speed, impulse strength).  
-**Physics** on CUDA; Barnes–Hut for sustained 100k+ bodies.
+GPU N-body simulation fed by **large datasets** (xyz, mass, velocity; optional impulses later).  
+**Gamma** controls look (Fuse/Stride) and animation (gravity, speed, softening, optional stabilization).  
+**Physics** on CUDA — GridField for large clouds; all-pairs for accuracy; Barnes–Hut available.
 
 ## Do NOT build
 
 - CPU N-body in Gamma (discard old CPU-only approach)
-- Tutorial / simple wiring patches
+- Tutorial-only “hello world” patches that replace the real Fuse demos
 
 ## Stack
 
 | Layer | Package |
 |-------|---------|
 | CUDA interop reference | `VL.Nvidia.CUDA` (RadixSort pattern) |
-| N-body nodes | `VL.NBody.CUDA` (this repo, `lib/`) |
-| Rendering | `VL.Fuse` + `VL.Stride` — `BufferToRenderEntity` |
+| N-body nodes | `VL.NBody.CUDA` (this repo, **file ref** to `lib/`) |
+| Rendering | `VL.Fuse` + `VL.Stride` |
 
 ## Build
 
 ```powershell
-scripts\build_nbody_ptx.ps1
-dotnet build src\VL.NBody.CUDA\VL.NBody.CUDA.csproj -c Release
+.\scripts\build_deploy.ps1
 ```
 
 Quit Gamma before rebuilding (DLL file lock).
 
-## Current milestone (done)
-
-GPU `NBodySimulation` in Gamma — verified on RTX 4080:
+## Status (Jul 2026)
 
 | Feature | Status |
 |---------|--------|
-| `Load Bodies` (pos / vel / mass spreads) | Done |
-| Physics step (`deltaTime`, `gravity`, `timeScale`, `softening`) | Done |
-| `ApplyImpulses` | Done |
-| Fuse render via `Positions Buffer` (Vector3) | Done |
-| Optional `Debug Readback` CPU spread | Done |
-| `Is Gpu Ready`, `Init Error`, `Device Info` | Done |
+| Three physics nodes (GridField / AllPairs / BarnesHut) | Done |
+| Fuse + Stride test patches | Done — `gamma/tests/` |
+| Design patches | Done — `gamma/design/` |
+| `NBodyCsvBufferLoader` + tracked Forbes CSV | Done |
+| Stabilization pins (identity defaults) + presets | Done |
+| `validate_physics.ps1` | Done (optional) |
+| **Public NuGet package** | **Open** — not acceptance-tested |
 
-**Measured (user, O(N²) tiled):** ~60 fps @ 50k bodies, ~30 fps @ 100k bodies.
+**Demo CSV:** [`data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv`](../data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv)  
+**Best patches:** `GPU_NBodyGridFiled_StrideFuseTest.vl` / `GPU_NBodyGridFiled_LoadCSV.vl`
 
-**Physics:** tiled all-pairs **O(N²)** (`kernels/nbody_kernels.cu`, BLOCK=256).
-
-**Render:** `pack_positions` → CommandList `SetData` upload (primary path). CUDA–D3D11 interop is attempted first but falls back; `Init Error` stays empty when fallback succeeds.
-
-**CSV:** skipped for now — load spreads manually in patch.
+**Measured (user, O(N²) tiled):** ~60 fps @ 50k, ~30 fps @ 100k. GridField carries ~287k in its test patch (fastest of the three). See [`PERFORMANCE-OUTCOMES.md`](PERFORMANCE-OUTCOMES.md).
 
 ## Next (priority)
 
-1. **Barnes–Hut** — O(N log N) forces (`cuda/reference/DynamicPar_NlogN/`, new `barnes_hut_kernels.cu`)
-2. **CUDA–D3D11 zero-copy** — interop map still fails; CommandList path is good enough for now
-3. **CSV → spreads** — optional later (`docs/dataset-schema.md`)
+1. **Public NuGet** — pack, publish, Gamma VL Nugets install test ([`NUGET-PACKAGE.md`](NUGET-PACKAGE.md))
+2. Performance tuning (Grid resolution / BH) as product needs dictate
+3. CUDA–D3D11 zero-copy — low priority (CommandList upload works)
 
-## Reference code
+## Reference paths
 
 | Path | Purpose |
 |------|---------|
-| `cuda/reference/AllPairs_N2/` | Tiled O(N²) kernels (current) |
-| `cuda/reference/DynamicPar_NlogN/` | Barnes–Hut octree (reference) |
-| `gamma/tests/GPU_StrideFuseTest.vl` | Fuse + Stride test patch |
-| `docs/barnes-hut.md` | BH implementation plan |
+| `gamma/tests/` | Working Fuse demos |
+| `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv` | Forbes demo dataset |
+| `data/presets/` | Stabilization pin tables |
+| `docs/setup.md` | Student/dev setup |
+| `docs/barnes-hut.md` | BH notes |
+| `docs/research-student-collapse-avoidance.md` | Anti-collapse research → pins |

@@ -1,6 +1,6 @@
 # VL.NBody.CUDA
 
-GPU N-body simulation nodes for **Mass of Money** (Schaufler).
+GPU N-body simulation nodes for **Mass of Money** (Schaufler). Gamma **7.3** / **7.2**. Install via **file reference** to `lib\VL.NBody.CUDA.dll` until public NuGet is ready. Credits: [`CREDITS.md`](../../CREDITS.md).
 
 ## Nodes (`NBody.CUDA`)
 
@@ -24,6 +24,12 @@ Shared pins: `Graphics Device`, `Body Positions`, `Body Velocities`, `Body Masse
 
 Buffer load (preferred for large CSV): wire `NBodyCsvBufferLoader` outputs → simulation **`Body Positions Buffer`**, **`Body Velocities Buffer`**, **`Body Masses Buffer`**, and **`Load Body Count`** (from loader `Count`). Bang **`Load Bodies`** on the sim node. Wire **`Colors Buffer`** to Fuse for rendering.
 
+**Demo CSV:** `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv` (see `gamma/tests/GPU_NBodyGridFiled_LoadCSV.vl`).
+
+### Stabilization (optional)
+
+Expansion Model, Expansion H0, Velocity Damping, Center Pull, Max Speed, Virial Scale On Load — **identity defaults** (0 / off) = classic Newtonian. Presets: `data/presets/`. Research: `docs/research-student-collapse-avoidance.md`.
+
 ### Barnes Hut Theta
 Opening angle θ for tree traversal (0.5 = accurate, 1.0+ = faster, coarser approximations). Larger θ accepts bigger tree nodes as point masses → fewer interactions, less accurate forces. Does **not** change tree build resolution.
 
@@ -36,6 +42,6 @@ Cells per axis (total = res³). Default 12 → 1728 cells. Lower = faster, more 
 ## Removed (kept in CUDA for later)
 `ApplyImpulses` kernel (`apply_impulses` in `nbody_kernels.cu`) — per-body velocity kicks via spread + strength multiplier. Re-add as optional node when needed.
 
-Build: `scripts/build_deploy.ps1` → `lib/VL.NBody.CUDA.dll`
+Build: `scripts/build_deploy.ps1` → `lib/VL.NBody.CUDA.dll` (quit Gamma first)
 
 Sandbox: `NBodyValidate --bench`, `--grid-stability`, `--motion`

@@ -1,172 +1,131 @@
 # Agent handoff — GPU N-body / Gamma integration
 
-**Last updated:** 2026-06-26  
-**Branch:** `master`  
-**Test patch:** `gamma/tests/GPU_StrideFuseTest.vl`  
-**User GPU:** RTX 4080 Laptop, CUDA 13.3, driver 610.62
+**Last updated:** 2026-07-23  
+**Branch:** `feature/nuget-package` (NuGet packaging WIP; day-to-day use is still file reference)  
+**Gamma:** **7.3** validated (also 7.2)  
+**User GPU:** RTX 4080 Laptop, CUDA 13.3, driver 610.62  
+**Credits:** [`CREDITS.md`](../CREDITS.md)
 
 ---
 
-## Current state (working)
+## Current state (Jul 2026)
 
-Gamma integration is **functional** at ~1k bodies:
+| Item | State |
+|------|--------|
+| Library via **file reference** `lib\VL.NBody.CUDA.dll` | **Done** |
+| Three physics nodes + Fuse test patches | **Done** — `gamma/tests/` |
+| Design patches | **Done** — `gamma/design/` |
+| CSV → GPU buffers (`NBodyCsvBufferLoader`) | **Done** |
+| Tracked Forbes demo CSV | **Done** — `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv` |
+| Stabilization pins (identity defaults) | **Done** — see `data/presets/` |
+| Headless `validate_physics.ps1` | **Done** (optional regression) |
+| **Public NuGet** (`VL.NBody.CUDA` on nuget.org / VL Nugets) | **Open** — not acceptance-tested |
 
-- `NBodySimulation` process node (`lib/VL.NBody.CUDA.dll`, file reference — not NuGet)
-- Bodies loaded via **`Load Bodies`** + position / velocity / mass spreads (ring setup removed)
-- Physics on dedicated CUDA buffers (`posDevice`, `velDevice`, `accDevice`)
-- Fuse renders from **`Positions Buffer`** (Vector3 structured buffer)
-- Optional **`Debug Readback`** for CPU spread inspection
+**Preferred student / demo patches:**
 
-Build:
+| Patch | Node |
+|-------|------|
+| `gamma/tests/GPU_NBodyGridFiled_StrideFuseTest.vl` | `NBodyGridFieldSimulation` |
+| `gamma/tests/GPU_NBodyGridFiled_LoadCSV.vl` | GridField + CSV loader |
+| `gamma/tests/GPU_NBodyDirectPair_StrideFuseTest.vl` | `NBodyAllPairsSimulation` |
+| `gamma/tests/GPU_NBodybarneshut_StrideFuseTest.vl` | `NBodyBarnesHutSimulation` |
+
+Legacy combined patch: `GPU_StrideFuseTest.vl`.
+
+### Build (quit Gamma first)
 
 ```powershell
-scripts\build_nbody_ptx.ps1
-dotnet build src\VL.NBody.CUDA\VL.NBody.CUDA.csproj -c Release
+.\scripts\build_deploy.ps1
 ```
 
-Quit Gamma before rebuild.
+Deploys `lib\VL.NBody.CUDA.dll` + `lib\bh_cub_sort.dll`. Do **not** recommend NuGet install until packaging is acceptance-tested ([`NUGET-PACKAGE.md`](NUGET-PACKAGE.md)).
 
-## Barnes–Hut (≥4096 bodies)
+Optional:
 
-- Auto-switch at N≥4096; `Device Info` shows `barnes-hut`
-- Fixes: Karras range, Morton tie-break (CPU sort), MAC node sizing (see error report)
-- **Regression:** `scripts\validate_physics.ps1` (grid + gamma profiles)
-- New pins: `Position Average`, `Corner Bias` (optional; no patch edit required)
-- Trace file: env `NBODY_TRACE_PATH=...\trace.tsv`
+```powershell
+.\scripts\validate_physics.ps1
+```
+
+---
+
+## Nodes (current API)
+
+| Node | Role |
+|------|------|
+| `NBodyGridFieldSimulation` | Fastest for large clouds — **default recommend** |
+| `NBodyAllPairsSimulation` | Direct O(N²) |
+| `NBodyBarnesHutSimulation` | LBVH Barnes–Hut (validated on grid; slower in Gamma at current patch sizes) |
+| `NBodySimulation` | Legacy alias → all-pairs |
+| `NBodyCsvBufferLoader` | CSV → position/velocity/mass/color **buffers** + Count |
+| `NBodyCsvLoader` | Legacy CSV → spreads |
+| `SphereSpread` / `TorusSpread` | Simple ICs |
+
+Shared pins: `Graphics Device`, `Load Bodies`, `Gravity`, `Time Scale`, `Softening`, `Positions Buffer`, `Is Gpu Ready`, `Init Error`, `Debug Readback`.
+
+Buffer load: wire loader buffers + **`Load Body Count`** → bang **`Load Bodies`**.
+
+Stabilization (identity = off): Expansion Model, Expansion H0, Velocity Damping, Center Pull, Max Speed, Virial Scale On Load. Research: [`research-student-collapse-avoidance.md`](research-student-collapse-avoidance.md).
 
 ---
 
 ## Architecture
 
 ```
-Load Bodies (HtoD) ──► posDevice / velDevice (float4, CUDA)
-                              │
-                         calculate_forces  (O(N²) tiled)
-                              │
-                            update
-                              │
-                    pack_positions kernel
-                              │
-                    renderPackDevice (float xyz)
-                              │
-                    cuMemcpyDtoH ──► hostRender[]     ◄── bottleneck
-                              │
-              StrideRenderBuffer.SetData / UpdateSubresource
-                              │
-                    Positions Buffer ──► Fuse BufferIn
+Spreads or NBodyCsvBufferLoader
+        │  bang Load Bodies
+        ▼
+ CUDA physics (GridField / AllPairs / BarnesHut)
+        │
+        pack_positions → Positions Buffer (Vector3)
+        │
+        Fuse BufferIn  (single link — no ReadBack fan-out)
 ```
 
 | Component | File | Role |
 |-----------|------|------|
-| Gamma node | `NBodySimulation.cs` | Pins, orchestration |
-| CUDA solver | `CudaNBodySolver.cs` | Context, stepping, `SyncRenderBuffer()` |
-| Render buffer | `StrideRenderBuffer.cs` | Stride Vector3 buffer + upload |
-| Upload fallback | `StrideBufferUpload.cs` | SharpDX `UpdateSubresource` if `SetData` fails |
-| Native interop | `StrideNativeInterop.cs` | D3D11 device/resource pointers |
-| Kernels | `kernels/nbody_kernels.cu` | `calculate_forces`, `update`, `apply_impulses`, `pack_positions` |
+| Process nodes | `NBodySimulation.cs` (+ GridField / BarnesHut classes) | Pins, orchestration |
+| CUDA solver | `CudaNBodySolver.cs` | Context, stepping, sync |
+| Render buffer | `StrideRenderBuffer.cs` | Stride Vector3 + upload |
+| Upload fallback | `StrideBufferUpload.cs` | SharpDX if `SetData` fails |
+| Kernels | `kernels/*.cu` | Forces, update, pack, BH, grid |
 
-**Not in use:** `CudaInteropBuffer.cs` (deleted) — CUDA–D3D11 zero-copy was abandoned after map/register errors on CUDA 13.
-
----
-
-## Physics
-
-- **Algorithm:** brute-force tiled all-pairs, **not Barnes–Hut**
-- **Block size:** 256
-- **Softening:** configurable pin (default 2)
-- **Scale:** ~10¹⁰ pair interactions per step at N=100k — expect poor performance until Barnes–Hut lands
-
-Reference Barnes–Hut: `cuda/reference/DynamicPar_NlogN/`
+**Not in use:** CUDA–D3D11 zero-copy as primary path — map/register failures on CUDA 13; CommandList `SetData` fallback is the working path.
 
 ---
 
-## Render upload (current fix)
+## Patch rules (still hold)
 
-Primary: `GraphicsDevice.InternalMainCommandList` → `Buffer.SetData(commandList, span, 0)` with `Begin()`/`End()`.
-
-Fallback: `SharpDXInterop.GetNativeDeviceContext` + `GetNativeResource` → `UpdateSubresource`.
-
-Do **not** use `ReadBackVec4` on `Positions Buffer` — buffer is Vector3 (stride 12). Use **`ReadBackVec3`**.
-
----
-
-## Patch wiring
-
-```
-[GraphicsDevice] ──► [NBodySimulation / Graphics Device]
-[NBodySimulation / Positions Buffer] ──► [Fuse BufferIn (Vector3)]
-```
-
-| Pin | Expected |
-|-----|----------|
-| `Init Error` | empty |
-| `Is Gpu Ready` | true |
-| `Device Info` | GPU name |
-| `Body Count` | > 0 after `Load Bodies` |
-| `Time Scale` | > 0 for animation |
-| `Debug Readback` | false in production |
-
-Fuse: `DispatchThreadId` + `Mod` + `GetItem` → `Set Position` → `Sprite` → `BufferToRenderEntity`.
-
-Dependencies: `VL.Stride`, `VL.Fuse`, `VL.NBody.CUDA.dll`.
+1. **One link** from `Positions Buffer` → Fuse `BufferIn` only.
+2. Do **not** wire `Body Count` → `ReadBackVec3` element count (startup `IndexOutOfRangeException`).
+3. Use **`Debug Readback`** on the node for CPU inspection; if using `ReadBackVec3`, only with a **fixed** count after bodies are loaded.
+4. Fuse `Mod` divisor must match body count (> 0).
+5. Quit Gamma before `build_deploy`.
+6. Do **not** edit `gamma/**/*.vl` unless the user asks.
+7. CUDA 13: do **not** re-add `cuD3D11SetDirect3DDevice`.
 
 ---
 
-## Known pitfalls
+## Performance (see also PERFORMANCE-OUTCOMES)
 
-1. **Fuse `Mod` divisor = 0** — wire element count to `Body Count`, never 0
-2. **`Time Scale` = 0** — physics skipped (`dt <= 0`)
-3. **DLL lock** — quit Gamma before rebuild
-4. **CUDA 13** — do not re-add `cuD3D11SetDirect3DDevice` (removed in CUDA 13)
-5. **`lib/*.dll` gitignored** — build locally after pull
-
----
-
-## Error history (resolved)
-
-| Error | Fix |
-|-------|-----|
-| `cuD3D11SetDirect3DDevice` not found | Removed (CUDA 13) |
-| `Attempted to divide by zero` | `BufferFlags.StructuredBuffer` on position buffer |
-| `invalid resource handle` | Separate physics CUDA buffer from D3D11 render buffer |
-| CUDA interop map/register failures | Dropped interop; GPU pack + CPU upload path |
-| `UpdateSubresource overload not found` | `InternalMainCommandList` + `SetData`; fixed SharpDX fallback |
-| Buffer all zeros | Above upload fix (confirmed working) |
+| Mode | Typical patch N | Relative speed |
+|------|-----------------|----------------|
+| GridField | ~287k | Fastest |
+| All-pairs | ~91k | Middle; ~60 fps @ 50k / ~30 fps @ 100k (O(N²) baseline) |
+| Barnes–Hut | ~47k in patch | Slowest in Gamma today — do not prioritize BH perf until Grid/direct settled |
 
 ---
 
-## Verified performance (2026-06-24)
+## Demo CSV
 
-RTX 4080 Laptop, O(N²) tiled kernel, CommandList render path:
-
-| Bodies | FPS |
-|--------|-----|
-| 50k | ~60 |
-| 100k | ~30 |
-
-`Init Error` empty. CUDA–D3D11 interop falls back to `SetData` (non-blocking).
-
-## Patch rules (`GPU_StrideFuseTest.vl`)
-
-- **One link** from `Positions Buffer` → Fuse `BufferIn` only
-- Do **not** wire `Body Count` → `ReadBackVec3` element count (startup `IndexOutOfRangeException`)
-- Use `Debug Readback` on the node for CPU inspection instead
+[`data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv`](../data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv) — wired by `GPU_NBodyGridFiled_LoadCSV.vl`. Schema: [`dataset-schema.md`](dataset-schema.md).
 
 ---
 
-## Next work
+## Open work
 
-### 1. Barnes–Hut (priority)
-
-See `docs/barnes-hut.md`. Port without dynamic parallelism; auto-select when `N > threshold`.
-
-### 2. CUDA–D3D11 zero-copy (low)
-
-Interop map still fails; CommandList upload is sufficient for now.
-
-### 3. CSV
-
-Skipped — manual spreads in patch.
+1. **Public NuGet** — pack/publish + Gamma install acceptance test ([`NUGET-PACKAGE.md`](NUGET-PACKAGE.md)).
+2. Zero-copy interop (low priority — upload path works).
+3. BH / Grid FPS tuning after product priorities settle.
 
 ---
 
@@ -174,10 +133,11 @@ Skipped — manual spreads in patch.
 
 | File | Audience |
 |------|----------|
-| `docs/PROJECT-BRIEF.md` | Roadmap and milestones |
-| `docs/gamma-integration.md` | Gamma wiring guide |
-| `docs/dataset-schema.md` | CSV column spec |
-| `docs/setup.md` | Toolchain install |
-| `docs/agent-handoff.md` | This file — agent context |
-| `docs/error-reports/` | Failure log for rollbacks and retries |
-| `docs/barnes-hut.md` | Barnes–Hut implementation plan |
+| [`../README.md`](../README.md) | Students + status |
+| [`setup.md`](setup.md) | Hardware, packages, which patch/CSV |
+| [`gamma-integration.md`](gamma-integration.md) | Wiring + pitfalls |
+| [`PERFORMANCE-OUTCOMES.md`](PERFORMANCE-OUTCOMES.md) | Node/patch benchmarks |
+| [`agent-interaction-guide.md`](agent-interaction-guide.md) | Agent rules |
+| [`session-review-2026-06.md`](session-review-2026-06.md) | Jun history + Jul 2026 update |
+| [`CREDITS.md`](../CREDITS.md) | Seminar / student attribution |
+| [`error-reports/`](error-reports/) | Failure log |

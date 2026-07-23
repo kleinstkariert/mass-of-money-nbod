@@ -1,12 +1,32 @@
-# Session review — Mass of Money N-body (Jun 2026)
+# Session review — Mass of Money N-body (Jun 2026 + Jul Jul 2026)
 
 Review of agent–user interaction across the project arc. For improving future sessions.
 
-**Transcript:** [90ba2f18](agent-transcripts/90ba2f18-db7e-4463-8288-d7c902de0c8c)
+**Transcript (Jun arc):** [90ba2f18](agent-transcripts/90ba2f18-db7e-4463-8288-d7c902de0c8c)
 
 ---
 
-## Timeline (phases)
+## Update — Jul 2026 (current state)
+
+Supersedes stale “CSV skipped” / “BH not validated” notes from the Jun handoff era. Historical Jun timeline below is unchanged.
+
+| Area | Jul 2026 status |
+|------|-----------------|
+| Gamma | **7.3** validated (7.2 still OK) |
+| Library install | **File reference** to `lib\VL.NBody.CUDA.dll` — supported |
+| Physics nodes | `NBodyGridFieldSimulation`, `NBodyAllPairsSimulation`, `NBodyBarnesHutSimulation` (+ legacy `NBodySimulation`) |
+| Test patches | Separate Fuse patches under `gamma/tests/` — prefer GridField + `GPU_NBodyGridFiled_LoadCSV.vl` |
+| CSV | **Done** — `NBodyCsvBufferLoader`; demo [`data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv`](../data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv) |
+| Barnes–Hut | Headless `validate_physics.ps1` gate exists; Gamma BH patch works but is **slowest** — not the default recommend |
+| Stabilization | Expansion / damping / center-pull pins with **identity defaults**; presets in `data/presets/`; research doc + [`CREDITS.md`](../CREDITS.md) |
+| NuGet | Packaging layout on `feature/nuget-package` — **public install still open** |
+| Lessons that still hold | Quit Gamma before rebuild; one Fuse link from `Positions Buffer`; no `Body Count` → ReadBack count; no CPU-only paths; ask before `.vl` edits |
+
+**Open milestone:** acceptance-tested public `VL.NBody.CUDA` NuGet. See [`NUGET-PACKAGE.md`](NUGET-PACKAGE.md), [`agent-handoff.md`](agent-handoff.md), [`setup.md`](setup.md).
+
+---
+
+## Timeline (phases — Jun 2026)
 
 | Phase | Approx. period | Focus | Outcome |
 |-------|----------------|-------|---------|
@@ -63,10 +83,11 @@ Review of agent–user interaction across the project arc. For improving future 
 
 ## Recommendations for next session
 
-1. **Start from:** `docs/agent-handoff.md`, `docs/gamma-integration.md`, latest error report.
-2. **After BH retest:** if OK, benchmark 50k/100k fps vs O(N²); if not, compare Debug Readback BH vs all-pairs at N=4096.
-3. **Defer:** NuGet packaging, zero-copy interop (working fallback exists).
-4. **User check list:** quit Gamma → build → reopen → `Device Info` + visual + optional readback.
+1. **Start from:** `docs/agent-handoff.md`, `docs/setup.md`, `docs/gamma-integration.md`.
+2. **Default demo:** GridField Fuse patch or LoadCSV + Forbes velocities CSV — not BH perf work first.
+3. **Open milestone:** public NuGet acceptance test (`docs/NUGET-PACKAGE.md`).
+4. **User check list:** quit Gamma → `build_deploy` → reopen → `Device Info` + visual + optional readback / `Init Error`.
+5. Credits / CSV: reference [`CREDITS.md`](../CREDITS.md) and tracked `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv` — do not overwrite parallel credit content.
 
 ---
 
