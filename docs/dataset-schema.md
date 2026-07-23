@@ -1,6 +1,11 @@
 # Dataset schema (CSV)
 
-Custom Schaufler datasets are loaded from CSV files in `data/custom/` (not committed to git).
+Schaufler datasets load from CSV. Private files go in `data/custom/` (gitignored). The Forbes-style demo used by the LoadCSV patches is **committed**:
+
+| File | Notes |
+|------|--------|
+| [`data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv`](../data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv) | **Current demo** — positions + velocities (~200k rows); path wired in `GPU_NBodyGridFiled_LoadCSV.vl` |
+| [`data/custom/200kPosbasedOnForbesGeoSimulated.csv`](../data/custom/200kPosbasedOnForbesGeoSimulated.csv) | Positions / mass / hue only (no velocity columns) |
 
 ## Minimum columns
 
@@ -35,5 +40,5 @@ Mass,x,y,z,hue,xv,yv,zv,VelStrength
 ## Notes
 
 - Coordinate units and mass scale are project-defined; keep consistent within a dataset.
-- Large CSVs stay in `data/custom/` or external Nextcloud paths — document the path in your Gamma patch.
+- Extra private CSVs stay in `data/custom/` (gitignored) or external Nextcloud paths — document the path in your Gamma patch.
 - Use **`NBodyCsvBufferLoader`** for GPU buffer outputs; wire **`Load Body Count`** into simulation nodes when using buffer load.

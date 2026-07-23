@@ -46,11 +46,12 @@ Thumbs.db
 *.swp
 .idea/
 
-# Local data (keep samples only in repo)
+# Local data (keep samples + tracked Forbes demo CSVs; other custom/* stays private)
 data/custom/*
 !data/custom/.gitkeep
 !data/custom/README.md
 !data/custom/200kPosbasedOnForbesGeoSimulated.csv
+!data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv
 
 # Secrets
 .env
