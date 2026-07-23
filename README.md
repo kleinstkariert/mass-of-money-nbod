@@ -4,6 +4,17 @@ GPU **N-body** gravity simulation for [vvvv gamma](https://visualprogramming.net
 
 **Validated on:** NVIDIA RTX 4080 Laptop · Studio Driver · CUDA 13.x · **vvvv gamma 7.3** (also works with 7.2).
 
+## Credits
+
+Stabilization research that fed into this library came out of **[Axel Voigt](https://www.digs-ils.phd/research/research-groups/axel-voigt)’s math seminar** (DIGS-ILS); the project owner joined as lecturer and ran the seminar with him.
+
+| Team | People | Source used here |
+|------|--------|------------------|
+| **Group #1** (Forbes / cosmology) | Mehmet Emir Karasar · Burak Kaan Ozalp · Sinan Cavusoglu | [SinanCavusoglu/nBodyModelingSeminar](https://github.com/SinanCavusoglu/nBodyModelingSeminar) ([@SinanCavusoglu](https://github.com/SinanCavusoglu)) |
+| **Group #2** (FMM / Bitcoin particle study) | Alexander Benedix Robles ([@alexanderbenedix](https://github.com/alexanderbenedix)) | Presentation + `money_fmm_playground` (no public FMM repo found; profile credited) |
+
+Full names, seminar framing, and how to cite: **[`CREDITS.md`](CREDITS.md)**.
+
 ---
 
 ## Status
