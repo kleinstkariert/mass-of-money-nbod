@@ -116,7 +116,7 @@ lib/            Built VL.NBody.CUDA.dll + bh_cub_sort.dll (what Gamma loads)
 src/            C# + CUDA kernels for the library
 gamma/tests/    Working demo patches (visualization)
 gamma/design/   Design / look exploration
-data/           Sample & preset CSVs (custom datasets → data/custom/, gitignored)
+data/           Sample & preset CSVs; Forbes demo in data/custom/ (other custom/* gitignored)
 docs/           Setup, schema, NuGet notes, research
 deployment/     NuGet packaging work-in-progress
 scripts/        Build, deploy, optional physics validation
@@ -125,7 +125,7 @@ cuda/           Older standalone CUDA reference / sanity (dev)
 
 ## Custom datasets
 
-Place your own CSVs in `data/custom/` (gitignored). Column rules: [`docs/dataset-schema.md`](docs/dataset-schema.md).
+Tracked Forbes demo (LoadCSV patches): [`data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv`](data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv) (~19 MB). Place additional private CSVs in `data/custom/` (gitignored). Column rules: [`docs/dataset-schema.md`](docs/dataset-schema.md).
 
 ## Stack (technical)
 
