@@ -1,5 +1,13 @@
 # References
 
+## Credits & seminar context
+
+- Full attribution: [`CREDITS.md`](../CREDITS.md)
+- [Axel Voigt — DIGS-ILS research group](https://www.digs-ils.phd/research/research-groups/axel-voigt) (math seminar that hosted the student projects)
+- Group #1 code: [SinanCavusoglu/nBodyModelingSeminar](https://github.com/SinanCavusoglu/nBodyModelingSeminar) — authors Mehmet Emir Karasar, Burak Kaan Ozalp, Sinan Cavusoglu ([@SinanCavusoglu](https://github.com/SinanCavusoglu))
+- Group #2: **Alexander Benedix Robles** ([@alexanderbenedix](https://github.com/alexanderbenedix)) — *Bitcoin as a dynamic particle system* / `money_fmm_playground` (FMM damping, center pull, `Qg`); no public FMM repo found at credit time
+- [Student research → anti-collapse / expansion pins](research-student-collapse-avoidance.md)
+
 ## CUDA N-body
 
 - [N-Body-Simulations-CUDA (themathgeek13)](https://github.com/themathgeek13/N-Body-Simulations-CUDA)
@@ -10,7 +18,6 @@
 - [VL.Nvidia.CUDA on NuGet](https://www.nuget.org/packages/VL.Nvidia.CUDA)
 - [Forum: VL.Nvidia.CUDA](https://forum.vvvv.org/t/vl-nvidia-cuda/24129)
 - [Managing NuGets (Gray Book)](https://thegraybook.vvvv.org/reference/hde/managing-nugets.html)
-- [Student research → anti-collapse / expansion pins](research-student-collapse-avoidance.md) (Group #1 cosmology `H0`, Group #2 `Qg` / damping / center pull)
 - [Writing nodes using C#](https://thegraybook.vvvv.org/reference/extending/writing-nodes.html)
 
 ## Upstream (future contribution target)

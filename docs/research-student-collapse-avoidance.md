@@ -10,10 +10,12 @@
 
 | Group | Source | Access |
 |-------|--------|--------|
-| **#1** | [SinanCavusoglu/nBodyModelingSeminar](https://github.com/SinanCavusoglu/nBodyModelingSeminar) (`src/cosmology.py`, `physics.py`, `simulation.py`, `metrics.py`, `run.py`, README) | Read |
+| **Seminar** | [Axel Voigt](https://www.digs-ils.phd/research/research-groups/axel-voigt) math seminar (DIGS-ILS); owner lectured / co-ran with Voigt | Context |
+| **#1** | [SinanCavusoglu/nBodyModelingSeminar](https://github.com/SinanCavusoglu/nBodyModelingSeminar) — **Mehmet Emir Karasar**, **Burak Kaan Ozalp**, **Sinan Cavusoglu** ([@SinanCavusoglu](https://github.com/SinanCavusoglu)) | Read |
 | **#1 Drive** | `Downloads\nbody_forbes_onepage_poster.pdf` — Karasar · Ozalp · Cavusoglu one-pager | Read (2026-07-23) |
 | **#1 Drive** | `Downloads\slides-...\slides\modeling_seminar_final.pdf` — final Modeling Seminar slides (20) | Read (2026-07-23); supersedes “Drive unread” note |
-| **#2** | `2026_Schaufler/money_fmm_presentation_en.pdf` (Alexander Benedix Robles — “Bitcoin as a dynamic particle system”) | Read; **collapse / regime testing ≈ file pages 17–21**. **Page 19 of 22** = “Result 2/3: which regimes emerge?” |
+| **#2** | `2026_Schaufler/money_fmm_presentation_en.pdf` (**Alexander Benedix Robles** — “Bitcoin as a dynamic particle system”) | Read; **collapse / regime testing ≈ file pages 17–21**. **Page 19 of 22** = “Result 2/3: which regimes emerge?” |
+| **Credits** | Full attribution in [`CREDITS.md`](../CREDITS.md) | — |
 | **#2 playground** | `Lehre_ArbeitMitStudierenden/.../money_fmm_playground/money_fmm_playground` (`config.py`, `kernels.py`, `simulation.py`, README) | Read |
 | **This repo** | Current Gamma pins: `Gravity`, `Time Scale`, `Softening` (+ BH θ / grid resolution) | Compared |
 
