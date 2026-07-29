@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Document xmlns:p="property" xmlns:r="reflection" Id="NBodyHelpPhysics" LanguageVersion="2025.7.2" Version="0.128">
+  <NugetDependency Id="CoreLib" Location="VL.CoreLib" Version="2025.7.2" />
+  <NugetDependency Id="NBodyCuda" Location="VL.NBody.CUDA" Version="0.2.0-alpha" />
+  <Patch Id="ExplanationPhysics">
+    <Canvas Id="Canvas" DefaultCategory="Help" CanvasType="FullCategory">
+      <!--
+
+  EXPLANATION — Physics algorithms in VL.NBody.CUDA
+  =================================================
+
+  Three separate simulation nodes (pick ONE per patch):
+
+  1) NBodyAllPairsSimulation — Direct CUDA O(N²)
+     • Most accurate forces
+     • Best up to ~100k particles on RTX 4080
+     • Pins: Body Positions, Body Velocities, Body Masses, Load Bodies,
+       Gravity, Time Scale, Softening, Graphics Device
+
+  2) NBodyGridFieldSimulation — Uniform grid (fastest in current build)
+     • Spread and/or full GPU buffer load (all three body buffers)
+     • Grid Resolution default 12
+
+  2b) NBodyGridFieldBufferSimulation — Same grid physics; Mass of Money primary node
+     • Positions: GPU buffer only (large CSV / Fuse path)
+     • Velocities + masses: spreads for now
+     • Pin reference: help/HowTo_GridFieldBufferPins.vl
+
+  3) NBodyBarnesHutSimulation — LBVH Barnes–Hut (slowest today)
+     • Barnes Hut Theta: opening angle (1.0 = fast/coarse, 0.5 = accurate)
+     • Barnes Hut Rebuild Interval: rebuild tree every N frames (4 = default)
+     • Full tree rebuild is expensive; BH optimization deferred
+
+  Shared workflow:
+    Graphics Device → Simulation node → Positions Buffer → Fuse BufferIn
+    Load Bodies = true once when uploading spreads; Body Velocities = initial v
+
+  Requires NVIDIA GPU + CUDA. Deploy lib\VL.NBody.CUDA.dll + bh_cub_sort.dll
+
+-->
+    </Canvas>
+  </Patch>
+</Document>

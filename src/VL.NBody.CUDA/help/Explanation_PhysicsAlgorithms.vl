@@ -18,10 +18,13 @@
        Gravity, Time Scale, Softening, Graphics Device
 
   2) NBodyGridFieldSimulation — Uniform grid (fastest in current build)
-     • Near-field: direct forces in 27 neighboring cells
-     • Far-field: cell monopole approximation
-     • Approximate; tune Grid Resolution (default 12 = 12³ cells)
-     • Tested to ~287k particles; FPS vs Grid Resolution not fully profiled
+     • Spread and/or full GPU buffer load (all three body buffers)
+     • Grid Resolution default 12
+
+  2b) NBodyGridFieldBufferSimulation — Same grid physics; Mass of Money primary node
+     • Positions: GPU buffer only (large CSV / Fuse path)
+     • Velocities + masses: spreads for now
+     • Pin reference: help/HowTo_GridFieldBufferPins.vl
 
   3) NBodyBarnesHutSimulation — LBVH Barnes–Hut (slowest today)
      • Barnes Hut Theta: opening angle (1.0 = fast/coarse, 0.5 = accurate)

@@ -456,6 +456,40 @@ sealed unsafe class CudaNBodySolver : IDisposable
         SetBodiesFromHost(positions, velocities, masses, count);
     }
 
+    /// <summary>Positions from a Stride buffer; velocities and masses from CPU spreads (e.g. large pos GPU, small vel/mass spreads).</summary>
+    public void SetBodiesFromPositionBufferAndSpreads(
+        GraphicsDevice graphicsDevice,
+        Stride.Graphics.Buffer positionsBuffer,
+        Spread<Vector3> velocities,
+        Spread<float> masses,
+        int loadBodyCount)
+    {
+        if (loadBodyCount <= 0)
+            throw new ArgumentException("Load body count must be > 0.");
+        if (masses.Count <= 0)
+            throw new ArgumentException("Body Masses spread must have at least one element.");
+
+        var positions = new Vector3[loadBodyCount];
+        if (!StrideBufferDownload.TryDownloadVector3(graphicsDevice, positionsBuffer, loadBodyCount, positions))
+            throw new InvalidOperationException("Failed to read positions buffer from GPU. Ensure the buffer was written on the same Graphics Device.");
+
+        var count = Math.Min(loadBodyCount, masses.Count);
+        if (velocities.Count > 0)
+            count = Math.Min(count, velocities.Count);
+
+        var pos = new Vector3[count];
+        var vel = new Vector3[count];
+        var mass = new float[count];
+        for (var i = 0; i < count; i++)
+        {
+            pos[i] = positions[i];
+            mass[i] = masses[i];
+            vel[i] = velocities.Count > i ? velocities[i] : Vector3.Zero;
+        }
+
+        SetBodiesFromHost(pos, vel, mass, count);
+    }
+
     public void EnsureGridFieldCapacity()
     {
         if (!ready || bodyCount == 0 || gridField == null)

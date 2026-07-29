@@ -114,9 +114,12 @@ Optional **stabilization** pins (anti-collapse research): Expansion Model, Expan
 
 ### More help inside Gamma
 
-After the DLL is referenced, open help patches under `src/VL.NBody.CUDA/help/` or press **F1** and search **NBody** / **InitialConditions** when help is packaged.
+After the DLL is referenced, press **F1** and search **NBody** / **GridBuffer**, or open help patches under `src/VL.NBody.CUDA/help/`:
 
-Node reference (developers): [`src/VL.NBody.CUDA/README.md`](src/VL.NBody.CUDA/README.md).
+- **`HowTo_GridFieldBufferPins`** — full pin reference (MoM uses `NBodyGridFieldBufferSimulation`)
+- `HowTo_InitialConditions`, `Explanation_PhysicsAlgorithms`
+
+Node reference: [`src/VL.NBody.CUDA/README.md`](src/VL.NBody.CUDA/README.md).
 
 ---
 

@@ -14,7 +14,15 @@
   </Topic>
   <Topic Name="NBody.Grid" TopicPath="NBody\Grid">
     <Title>NBodyGridFieldSimulation</Title>
-    <Description>Grid monopole + near-field direct forces; Grid Resolution pin (4–32).</Description>
+    <Description>Grid monopole + near-field; Grid Resolution (4–32). Spread or full buffer load.</Description>
+  </Topic>
+  <Topic Name="NBody.GridBuffer" TopicPath="NBody\GridBuffer">
+    <Title>NBodyGridFieldBufferSimulation</Title>
+    <Description>Mass of Money primary node: GPU position buffer + spread vel/mass. See help HowTo_GridFieldBufferPins.</Description>
+  </Topic>
+  <Topic Name="NBody.GridBuffer.Pins" TopicPath="NBody\GridBuffer\Pins">
+    <Title>GridField Buffer — pin reference</Title>
+    <Description>All pins, student preset values, wiring. Open help patch HowTo_GridFieldBufferPins (F1).</Description>
   </Topic>
   <Topic Name="NBody.Spreads" TopicPath="NBody\Spreads">
     <Title>SphereSpread / TorusSpread</Title>

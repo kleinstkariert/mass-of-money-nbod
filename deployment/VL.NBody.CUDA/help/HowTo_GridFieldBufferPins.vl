@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Document xmlns:p="property" xmlns:r="reflection" Id="NBodyHelpGridFieldBufferPins" LanguageVersion="2025.7.2" Version="0.128">
+  <NugetDependency Id="CoreLib" Location="VL.CoreLib" Version="2025.7.2" />
+  <NugetDependency Id="NBodyCuda" Location="VL.NBody.CUDA" Version="0.2.0-alpha" />
+  <Patch Id="HowToGridFieldBufferPins">
+    <Canvas Id="Canvas" DefaultCategory="Help" CanvasType="FullCategory">
+      <!--
+
+  HOW TO — NBodyGridFieldBufferSimulation (Mass of Money primary node)
+  ===================================================================
+
+  Schaufler / Mass of Money uses this node (not the spread-based GridField node):
+  positions stay on GPU; velocities and masses can stay as CPU spreads for now.
+
+  Typical wiring:
+    Graphics Device (Stride/Fuse) → NBodyCsvBufferLoader + simulation
+    Loader: Positions Buffer + Count → sim Body Positions Buffer + Load Body Count
+    Loader or spreads → Body Velocities, Body Masses
+    Bang Load Bodies (right side) once data ready; Enabled (rightmost) = run physics
+    Positions Buffer (out) → Fuse BufferIn
+    Optional: Colors Buffer from loader → Fuse
+
+  Demo patch: gamma/tests/GPU_NBodyGridFiled_LoadCSV.vl
+  Demo CSV: data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv
+  Preset tables: data/presets/stabilization_presets.csv
+  Credits / seminar context: CREDITS.md
+
+  Planned (side): public channels to drive pins (gravity, stabilization, etc.)
+  from other patches or external control — not part of the DLL yet; wire locally
+  until channels are implemented in the show patch.
+
+  ── Core physics & time ─────────────────────────────────────────────
+
+  Graphics Device     Stride GPU for buffers + render sync. Same device as Fuse/loader.
+  Delta Time          Frame dt from Gamma. Physics step dt = Delta Time × Time Scale.
+                      Suggested: 0.016 (~60 FPS) in gamma/tests patches.
+
+  Gravity             Attraction strength (your position/mass units). Higher → faster clumping.
+                      MoM patches: GridField fuse ~0.05 (× Time Scale 0.25); LoadCSV ~0.001
+                      (× 1.38); AllPairs ~0.06; BH ~0.33. Student G2 playground ~0.0022.
+
+  Time Scale          Multiplier on Delta Time for physics only. MoM: 0.25–1.38 depending on patch.
+  Softening           ε in softened gravity. Default library/MoM: 2. Student G1 Forbes best: 30
+                      (with expansion + IC scaling). G2 playground ~0.022 (different scale).
+
+  ── Initial conditions (this node) ──────────────────────────────────
+
+  Body Positions Buffer   GPU Vector3 buffer (required for load). Wire loader Positions Buffer.
+  Load Body Count         Number of bodies in that buffer. Wire loader Count (~200k Forbes).
+                          Do not type by hand. 0 = buffer load skipped.
+
+  Body Velocities         Spread of start velocities. CSV xv,yv,zv or partial spread; missing → 0.
+  Body Masses             Spread; must match loaded count (min with Count). Forbes Mass column.
+                          Student G1 often uses log mass when building CSV (loader side).
+
+  Load Bodies             Bang to upload to CUDA. Right side of node.
+  Enabled                 false = freeze physics step; rightmost pin.
+
+  ── Grid field ──────────────────────────────────────────────────────
+
+  Grid Resolution         Cells per axis (total = res³). Default 12 (1728 cells). 8–10 = FPS;
+                        16–20 = smoother if GPU allows.
+
+  Cluster Density Threshold   0 = off (safe ReadBack stubs). >0 = cluster detection outputs.
+  Cluster Grid Resolution     Used when threshold >0; 0 = auto (≥24). LoadCSV may use 24.
+
+  ── Stabilization (identity = classic Newtonian) ────────────────────
+
+  Expansion Model         0 None | 1 Linear a=1+H0·t | 2 Exponential. Forbes: 1.
+  Expansion H0            Expansion strength; 0 = off. Student G1: 0.027; stronger try 0.05.
+  Velocity Damping        Per step v *= damping if in (0,1); 0 or ≥1 = off. G2 calm: 0.982.
+  Center Pull             a -= k·x. k>0 pulls inward (can worsen collapse). k<0 pushes outward.
+                          G1: 0. Metaphor preset: +0.001–0.002 only if intentional.
+  Max Speed               Clamp |v| after step; same units as positions per physics step
+                          (dt = Delta Time × Time Scale). 0 = unlimited. G2: 0.5–0.62.
+  Virial Scale On Load    Once on Load Bodies: rescale |v| toward virial balance Q≈1.
+                          Forbes stable: on. Baseline: off.
+
+  ── Debug & status (outputs) ────────────────────────────────────────
+
+  Debug Readback          true = CPU position spread each frame (slow at 200k). Default false.
+  Is Gpu Ready / Init Error / Device Info / Body Count — diagnostics.
+  Positions Buffer (out)  Wire to Fuse only (one consumer).
+
+  Position Average        Mass-weighted centroid.
+  Corner Bias             BH/grid regression metric (large drift → investigate).
+  Scale Factor            Comoving a(t) when expansion on.
+  Mean Radius Ratio       Rg(t)/Rg(0) — student Qg spirit; tune anti-collapse with H0/softening.
+  Simulation Time         Accumulated dt; resets on Load Bodies.
+
+  ── Quick presets (see stabilization_presets.csv) ───────────────────
+
+  current_identity:     Expansion 0, H0 0, Softening 2, all stabilization off.
+  forbes_stable_g1:     Model 1, H0 0.027, Softening 30, Virial on (+ IC scale 20, log mass, angular 0.03 on CSV).
+  group2_damped_cloud:  Damping 0.982, Max Speed 0.62, no expansion.
+
+  Other nodes (reference): NBodyGridFieldSimulation (all buffer or spread paths),
+  NBodyAllPairsSimulation, NBodyBarnesHutSimulation (Barnes Hut Theta 0.5 student G1).
+
+-->
+    </Canvas>
+  </Patch>
+</Document>

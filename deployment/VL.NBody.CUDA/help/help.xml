@@ -1,7 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Help>
-  <Topic Name="NBody.CUDA" TopicPath="NBody.CUDA">
-    <Title>NBody CUDA (Mass of Money)</Title>
-    <Description>Two-body N-body simulation nodes for Schaufler Mass of Money.</Description>
+  <Topic Name="NBody" TopicPath="NBody">
+    <Title>VL.NBody.CUDA</Title>
+    <Description>GPU CUDA N-body simulation: all-pairs, Barnes–Hut, grid field, and initial-condition spreads.</Description>
+  </Topic>
+  <Topic Name="NBody.AllPairs" TopicPath="NBody\AllPairs">
+    <Title>NBodyAllPairsSimulation</Title>
+    <Description>Direct O(N²) forces — accurate, moderate particle counts.</Description>
+  </Topic>
+  <Topic Name="NBody.BarnesHut" TopicPath="NBody\BarnesHut">
+    <Title>NBodyBarnesHutSimulation</Title>
+    <Description>LBVH Barnes–Hut tree; Theta and Rebuild Interval pins tune speed vs accuracy.</Description>
+  </Topic>
+  <Topic Name="NBody.Grid" TopicPath="NBody\Grid">
+    <Title>NBodyGridFieldSimulation</Title>
+    <Description>Grid monopole + near-field; Grid Resolution (4–32). Spread or full buffer load.</Description>
+  </Topic>
+  <Topic Name="NBody.GridBuffer" TopicPath="NBody\GridBuffer">
+    <Title>NBodyGridFieldBufferSimulation</Title>
+    <Description>Mass of Money primary node: GPU position buffer + spread vel/mass. See help HowTo_GridFieldBufferPins.</Description>
+  </Topic>
+  <Topic Name="NBody.GridBuffer.Pins" TopicPath="NBody\GridBuffer\Pins">
+    <Title>GridField Buffer — pin reference</Title>
+    <Description>All pins, student preset values, wiring. Open help patch HowTo_GridFieldBufferPins (F1).</Description>
+  </Topic>
+  <Topic Name="NBody.Spreads" TopicPath="NBody\Spreads">
+    <Title>SphereSpread / TorusSpread</Title>
+    <Description>Random 3D initial positions in a sphere or torus volume.</Description>
   </Topic>
 </Help>
