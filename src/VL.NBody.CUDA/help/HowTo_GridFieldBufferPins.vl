@@ -9,14 +9,22 @@
   HOW TO — NBodyGridFieldBufferSimulation (Mass of Money primary node)
   ===================================================================
 
-  Schaufler / Mass of Money uses this node (not the spread-based GridField node):
-  positions stay on GPU; velocities and masses can stay as CPU spreads for now.
+  Schaufler / Mass of Money uses this node (not the spread-based GridField node).
+  All initial conditions are GPU buffers — no CPU position/velocity/mass spreads.
+
+  Pin order (left → right):
+    1 Graphics Device
+    2 Body Positions Buffer
+    3 Body Masses Buffer
+    4 Body Velocities Buffer
+    5 Delta Time … (then Gravity, Time Scale, Load Body Count, …)
+    … Load Bodies (near right) · Enabled (rightmost)
 
   Typical wiring:
     Graphics Device (Stride/Fuse) → NBodyCsvBufferLoader + simulation
-    Loader: Positions Buffer + Count → sim Body Positions Buffer + Load Body Count
-    Loader or spreads → Body Velocities, Body Masses
-    Bang Load Bodies (right side) once data ready; Enabled (rightmost) = run physics
+    Loader Positions / Masses / Velocities buffers → sim buffer pins
+    Loader Count → Load Body Count
+    Bang Load Bodies once data ready; Enabled = run physics
     Positions Buffer (out) → Fuse BufferIn
     Optional: Colors Buffer from loader → Fuse
 
@@ -43,17 +51,14 @@
   Softening           ε in softened gravity. Default library/MoM: 2. Student G1 Forbes best: 30
                       (with expansion + IC scaling). G2 playground ~0.022 (different scale).
 
-  ── Initial conditions (this node) ──────────────────────────────────
+  ── Initial conditions (GPU buffers only) ───────────────────────────
 
-  Body Positions Buffer   GPU Vector3 buffer (required for load). Wire loader Positions Buffer.
-  Load Body Count         Number of bodies in that buffer. Wire loader Count (~200k Forbes).
-                          Do not type by hand. 0 = buffer load skipped.
+  Body Positions Buffer   GPU Vector3. Wire loader Positions Buffer.
+  Body Masses Buffer      GPU float. Wire loader Masses Buffer.
+  Body Velocities Buffer  GPU Vector3. Wire loader Velocities Buffer.
+  Load Body Count         Wire loader Count (~200k Forbes). Do not type by hand. 0 = skip load.
 
-  Body Velocities         Spread of start velocities. CSV xv,yv,zv or partial spread; missing → 0.
-  Body Masses             Spread; must match loaded count (min with Count). Forbes Mass column.
-                          Student G1 often uses log mass when building CSV (loader side).
-
-  Load Bodies             Bang to upload to CUDA. Right side of node.
+  Load Bodies             Bang to upload to CUDA. Near right of node.
   Enabled                 false = freeze physics step; rightmost pin.
 
   ── Grid field ──────────────────────────────────────────────────────
@@ -78,11 +83,14 @@
 
   ── Debug & status (outputs) ────────────────────────────────────────
 
-  Debug Readback          true = CPU position spread each frame (slow at 200k). Default false.
+  No Debug Readback / CPU Positions or Cluster Centers spreads on this node
+  (GPU buffers only — use Fuse Positions Buffer + cluster buffers).
+
   Is Gpu Ready / Init Error / Device Info / Body Count — diagnostics.
   Positions Buffer (out)  Wire to Fuse only (one consumer).
+  Cluster Centers/Densities Buffer — GPU outs when threshold > 0 (no CPU spreads).
 
-  Position Average        Mass-weighted centroid.
+  Position Average        Mass-weighted centroid (from render sync host copy).
   Corner Bias             BH/grid regression metric (large drift → investigate).
   Scale Factor            Comoving a(t) when expansion on.
   Mean Radius Ratio       Rg(t)/Rg(0) — student Qg spirit; tune anti-collapse with H0/softening.
@@ -94,7 +102,7 @@
   forbes_stable_g1:     Model 1, H0 0.027, Softening 30, Virial on (+ IC scale 20, log mass, angular 0.03 on CSV).
   group2_damped_cloud:  Damping 0.982, Max Speed 0.62, no expansion.
 
-  Other nodes (reference): NBodyGridFieldSimulation (all buffer or spread paths),
+  Other nodes (reference): NBodyGridFieldSimulation (spread and/or buffer paths),
   NBodyAllPairsSimulation, NBodyBarnesHutSimulation (Barnes Hut Theta 0.5 student G1).
 
 -->

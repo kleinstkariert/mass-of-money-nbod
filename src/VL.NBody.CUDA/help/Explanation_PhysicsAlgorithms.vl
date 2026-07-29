@@ -22,8 +22,9 @@
      • Grid Resolution default 12
 
   2b) NBodyGridFieldBufferSimulation — Same grid physics; Mass of Money primary node
-     • Positions: GPU buffer only (large CSV / Fuse path)
-     • Velocities + masses: spreads for now
+     • All ICs from GPU buffers: Positions, Masses, Velocities (+ Load Body Count)
+     • No CPU body spreads; no Debug Readback / Positions / Cluster Centers CPU outs
+     • Pin order: Graphics Device, Positions, Masses, Velocities, then Delta Time…
      • Pin reference: help/HowTo_GridFieldBufferPins.vl
 
   3) NBodyBarnesHutSimulation — LBVH Barnes–Hut (slowest today)

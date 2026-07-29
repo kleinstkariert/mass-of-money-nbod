@@ -9,10 +9,10 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler). Gamma **7.3** / *
 | `NBodyAllPairsSimulation` | O(N²) direct forces | `Body Velocities`, `Softening` |
 | `NBodyBarnesHutSimulation` | LBVH Barnes–Hut | `Barnes Hut Theta`, `Barnes Hut Rebuild Interval` |
 | `NBodyGridFieldSimulation` | Uniform grid monopole + near-field | `Grid Resolution` (4–32 per axis) |
-| `NBodyGridFieldBufferSimulation` | Same physics; **MoM primary** — GPU positions, spread vel/mass | `Body Positions Buffer`, `Load Body Count` |
+| `NBodyGridFieldBufferSimulation` | Same physics; **MoM primary** — all ICs from GPU buffers | Positions / Masses / Velocities Buffer + Count |
+| `NBodySimulation` | Legacy alias → all-pairs | Existing patches |
 
 **Help (F1):** `HowTo_GridFieldBufferPins` — full pin guide + student presets. `HowTo_InitialConditions`, `Explanation_PhysicsAlgorithms`.
-| `NBodySimulation` | Legacy alias → all-pairs | Existing patches |
 
 ### Initial conditions
 
@@ -23,11 +23,11 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler). Gamma **7.3** / *
 | `NBodyCsvLoader` | Load CSV → spreads (legacy) |
 | `NBodyCsvBufferLoader` | Load CSV → GPU buffers (positions, velocities, colors, masses) |
 
-Shared pins: `Graphics Device`, `Body Positions`, `Body Velocities`, `Body Masses`, `Load Bodies`, `Delta Time`, `Gravity`, `Time Scale`, `Positions Buffer`, `Debug Readback`.
+Shared pins: `Graphics Device`, `Load Bodies`, `Delta Time`, `Gravity`, `Time Scale`, `Positions Buffer` (out), `Debug Readback`.
 
-Buffer load (preferred for large CSV): wire `NBodyCsvBufferLoader` outputs → **`NBodyGridFieldSimulation`** **`Body Positions Buffer`**, **`Body Velocities Buffer`**, **`Body Masses Buffer`**, and **`Load Body Count`** (from loader `Count`). Bang **`Load Bodies`**. Wire **`Colors Buffer`** to Fuse for rendering.
+**`NBodyGridFieldBufferSimulation` pin order (left → right):** Graphics Device → Positions Buffer → Masses Buffer → Velocities Buffer → Delta Time → … → Load Bodies → Enabled.
 
-Hybrid: use **`NBodyGridFieldBufferSimulation`** when only positions stay on GPU (e.g. loader **Positions Buffer** + **Count**); keep **`Body Velocities`** / **`Body Masses`** as spreads (or partial spreads — missing velocity slots default to zero).
+Buffer load: wire `NBodyCsvBufferLoader` **Positions / Masses / Velocities** buffers + **Count** → bang **Load Bodies**. Wire **Colors Buffer** to Fuse for rendering.
 
 **Demo CSV:** `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv` (see `gamma/tests/GPU_NBodyGridFiled_LoadCSV.vl`).
 

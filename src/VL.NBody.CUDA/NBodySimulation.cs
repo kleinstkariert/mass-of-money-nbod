@@ -101,8 +101,7 @@ static class NBodySimulationDriver
         float velocityDamping = 0f,
         float centerPull = 0f,
         float maxSpeed = 0f,
-        bool virialScaleOnLoad = false,
-        bool positionsFromBufferOnly = false)
+        bool virialScaleOnLoad = false)
     {
         clusterCenters = Spread.Create<Vector3>();
         clusterDensities = Spread.Create<float>();
@@ -121,8 +120,7 @@ static class NBodySimulationDriver
             softening, barnesHutTheta: 1f, barnesHutRebuildInterval: 4, gridResolution,
             stepSimulation: enabled,
             bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount,
-            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad,
-            positionsFromBufferOnly);
+            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad);
 
         initError = CudaNBodySolver.SanitizeInitError(initError);
 
@@ -232,8 +230,7 @@ static class NBodySimulationDriver
         float velocityDamping = 0f,
         float centerPull = 0f,
         float maxSpeed = 0f,
-        bool virialScaleOnLoad = false,
-        bool positionsFromBufferOnly = false)
+        bool virialScaleOnLoad = false)
     {
         positions = Spread.Create<Vector3>();
         positionsBuffer = null;
@@ -274,21 +271,10 @@ static class NBodySimulationDriver
         try
         {
             if (loadBodies)
-            {
-                if (positionsFromBufferOnly)
-                {
-                    TryLoadBodiesFromPositionBuffer(
-                        solver, graphicsDevice, bodyVelocities, bodyMasses,
-                        bodyPositionsBuffer, loadBodyCount);
-                }
-                else
-                {
-                    TryLoadBodies(
-                        solver, graphicsDevice,
-                        bodyPositions, bodyVelocities, bodyMasses,
-                        bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
-                }
-            }
+                TryLoadBodies(
+                    solver, graphicsDevice,
+                    bodyPositions, bodyVelocities, bodyMasses,
+                    bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
 
             bodyCount = solver.BodyCount;
             if (bodyCount == 0)
@@ -313,7 +299,10 @@ static class NBodySimulationDriver
 
             solver.SyncRenderBuffer();
             positionsBuffer = solver.PositionsBuffer;
-            positionAverage = solver.ComputeMassCentroid();
+            // Prefer hostRender from SyncRenderBuffer (already DtoH for Fuse); fall back to GPU centroid.
+            positionAverage = solver.TryComputeMassCentroidFromRenderHost(out var avg)
+                ? avg
+                : solver.ComputeMassCentroid();
             cornerBias = Vector3.Dot(positionAverage - solver.InitialCentroid, solver.CornerDirection);
             scaleFactor = solver.ScaleFactor;
             meanRadiusRatio = solver.MeanRadiusRatio;
@@ -374,8 +363,11 @@ static class NBodySimulationDriver
         Stride.Graphics.Buffer? bodyMassesBuffer,
         int loadBodyCount)
     {
-        if (bodyPositionsBuffer != null && bodyVelocitiesBuffer != null && bodyMassesBuffer != null && loadBodyCount > 0)
+        if (loadBodyCount > 0 && (bodyPositionsBuffer != null || bodyVelocitiesBuffer != null || bodyMassesBuffer != null))
         {
+            if (bodyPositionsBuffer == null || bodyVelocitiesBuffer == null || bodyMassesBuffer == null)
+                throw new ArgumentException("Connect Body Positions Buffer, Body Velocities Buffer, and Body Masses Buffer (Load Body Count > 0).");
+
             solver.SetBodiesFromStrideBuffers(
                 graphicsDevice, bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount);
             return;
@@ -383,23 +375,6 @@ static class NBodySimulationDriver
 
         if (bodyPositions.Count > 0)
             solver.SetBodies(bodyPositions, bodyVelocities, bodyMasses);
-    }
-
-    static void TryLoadBodiesFromPositionBuffer(
-        CudaNBodySolver solver,
-        GraphicsDevice graphicsDevice,
-        Spread<Vector3> bodyVelocities,
-        Spread<float> bodyMasses,
-        Stride.Graphics.Buffer? bodyPositionsBuffer,
-        int loadBodyCount)
-    {
-        if (bodyPositionsBuffer == null)
-            throw new ArgumentException("Connect Body Positions Buffer.");
-        if (loadBodyCount <= 0)
-            throw new ArgumentException("Load Body Count must be > 0.");
-
-        solver.SetBodiesFromPositionBufferAndSpreads(
-            graphicsDevice, bodyPositionsBuffer, bodyVelocities, bodyMasses, loadBodyCount);
     }
 
     static string FormatDeviceInfo(CudaNBodySolver solver)
@@ -615,16 +590,17 @@ public sealed class NBodyGridFieldSimulation : IDisposable
     public void Dispose() => solver.Dispose();
 }
 
-/// <summary>Grid-field N-body — positions from GPU buffer; velocities and masses from spreads.</summary>
+/// <summary>Grid-field N-body — all ICs from GPU buffers (Mass of Money primary node). No CPU position/cluster spreads.</summary>
 [ProcessNode]
 public sealed class NBodyGridFieldBufferSimulation : IDisposable
 {
     readonly CudaNBodySolver solver = new();
+    static readonly Spread<Vector3> EmptyVec3 = Spread.Create<Vector3>();
+    static readonly Spread<float> EmptyFloat = Spread.Create<float>();
 
     public void Update(
         out bool isGpuReady,
         out int bodyCount,
-        out Spread<Vector3> positions,
         out Stride.Graphics.Buffer? positionsBuffer,
         out Stride.Graphics.Buffer? clusterCentersBuffer,
         out Stride.Graphics.Buffer? clusterDensitiesBuffer,
@@ -633,8 +609,6 @@ public sealed class NBodyGridFieldBufferSimulation : IDisposable
         out int occupiedGridCells,
         out int maxCellParticleCount,
         out int effectiveClusterGridResolution,
-        out Spread<Vector3> clusterCenters,
-        out Spread<float> clusterDensities,
         out string initError,
         out string deviceInfo,
         out Vector3 positionAverage,
@@ -643,14 +617,13 @@ public sealed class NBodyGridFieldBufferSimulation : IDisposable
         out float meanRadiusRatio,
         out float simulationTime,
         GraphicsDevice graphicsDevice,
+        Stride.Graphics.Buffer? bodyPositionsBuffer,
+        Stride.Graphics.Buffer? bodyMassesBuffer,
+        Stride.Graphics.Buffer? bodyVelocitiesBuffer,
         float deltaTime,
         float gravity,
         float timeScale,
-        Spread<Vector3> bodyVelocities,
-        Spread<float> bodyMasses,
-        Stride.Graphics.Buffer? bodyPositionsBuffer,
         int loadBodyCount,
-        bool debugReadback = false,
         float softening = 2f,
         int gridResolution = 12,
         int clusterDensityThreshold = 0,
@@ -666,19 +639,18 @@ public sealed class NBodyGridFieldBufferSimulation : IDisposable
     {
         NBodySimulationDriver.UpdateGridField(
             solver,
-            out isGpuReady, out bodyCount, out positions, out positionsBuffer,
+            out isGpuReady, out bodyCount, out _, out positionsBuffer,
             out clusterCentersBuffer, out clusterDensitiesBuffer, out clusterCount,
             out readbackElementCount, out occupiedGridCells, out maxCellParticleCount, out effectiveClusterGridResolution,
-            out clusterCenters, out clusterDensities,
+            out _, out _,
             out initError, out deviceInfo, out positionAverage, out cornerBias,
             out scaleFactor, out meanRadiusRatio, out simulationTime,
             graphicsDevice, deltaTime, gravity, timeScale,
-            Spread.Create<Vector3>(), bodyVelocities, bodyMasses,
-            loadBodies: loadBodies, enabled: enabled, debugReadback: debugReadback,
+            EmptyVec3, EmptyVec3, EmptyFloat,
+            loadBodies: loadBodies, enabled: enabled, debugReadback: false,
             softening, gridResolution, clusterDensityThreshold, clusterGridResolution,
-            bodyPositionsBuffer, bodyVelocitiesBuffer: null, bodyMassesBuffer: null, loadBodyCount,
-            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad,
-            positionsFromBufferOnly: true);
+            bodyPositionsBuffer, bodyVelocitiesBuffer, bodyMassesBuffer, loadBodyCount,
+            expansionModel, expansionH0, velocityDamping, centerPull, maxSpeed, virialScaleOnLoad);
     }
 
     public void Dispose() => solver.Dispose();
