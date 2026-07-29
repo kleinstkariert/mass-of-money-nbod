@@ -57,6 +57,9 @@ sealed unsafe class CudaNBodySolver : IDisposable
     float initialMeanRadius;
     float lastMeanRadius;
     float meanRadiusRatio = 1f;
+    Vector3 cachedPositionAverage;
+    float cachedCornerBias;
+    bool renderOutputsFresh;
     ExpansionModel expansionModel = ExpansionModel.None;
     float expansionH0;
     float velocityDamping = 1f;
@@ -86,6 +89,10 @@ sealed unsafe class CudaNBodySolver : IDisposable
     public float HubbleRate => Cosmology.ExpansionRate(simulationTime, expansionH0, expansionModel);
     public float MeanRadiusRatio => meanRadiusRatio;
     public float LastMeanRadius => lastMeanRadius;
+    public Vector3 CachedPositionAverage => cachedPositionAverage;
+    public float CachedCornerBias => cachedCornerBias;
+    /// <summary>True after a successful SyncRenderBuffer until bodies are reloaded.</summary>
+    public bool RenderOutputsFresh => renderOutputsFresh;
 
     public ExpansionModel ExpansionModel
     {
@@ -424,6 +431,7 @@ sealed unsafe class CudaNBodySolver : IDisposable
         UpdateInitialCentroid();
         simulationTime = 0f;
         CaptureInitialMeanRadius();
+        renderOutputsFresh = false;
 
         if (physicsMode == NBodyPhysicsMode.BarnesHut)
             EnsureBarnesHutCapacity();
@@ -907,12 +915,19 @@ sealed unsafe class CudaNBodySolver : IDisposable
             renderPath = "command-list-upload";
             lastError = "";
             UpdateMeanRadiusFromRenderHost();
+            renderOutputsFresh = true;
         }
         catch (Exception ex)
         {
             if (!IsBenignUploadError(ex.Message))
                 lastError = ex.Message;
         }
+    }
+
+    public void CacheDiagnostics(Vector3 positionAverage, float cornerBias)
+    {
+        cachedPositionAverage = positionAverage;
+        cachedCornerBias = cornerBias;
     }
 
     static int ClusterCapacityForResolution(int clusterGridResolution)

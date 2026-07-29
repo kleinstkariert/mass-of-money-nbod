@@ -139,8 +139,11 @@ static class NBodySimulationDriver
         {
             if (bodyCount == 0)
             {
-                solver.EnsureClusterBuffers(effectiveClusterGrid, stubOnly: true);
-                solver.UploadClusterBufferPlaceholder();
+                if (solver.ClusterCentersBuffer == null || solver.ClusterDensitiesBuffer == null)
+                {
+                    solver.EnsureClusterBuffers(effectiveClusterGrid, stubOnly: true);
+                    solver.UploadClusterBufferPlaceholder();
+                }
                 readbackElementCount = 1;
             }
             else
@@ -172,8 +175,12 @@ static class NBodySimulationDriver
         }
 
         // Threshold 0: cluster detection off, but wired ReadBack still needs count >= 1 and valid buffers.
-        solver.EnsureClusterReadbackStubs();
-        solver.UploadClusterBufferPlaceholder();
+        // Only allocate/upload stubs once — re-uploading every idle frame wastes GPU/CPU.
+        if (solver.ClusterCentersBuffer == null || solver.ClusterDensitiesBuffer == null)
+        {
+            solver.EnsureClusterReadbackStubs();
+            solver.UploadClusterBufferPlaceholder();
+        }
         clusterCentersBuffer = solver.ClusterCentersBuffer;
         clusterDensitiesBuffer = solver.ClusterDensitiesBuffer;
         readbackElementCount = 1;
@@ -288,7 +295,7 @@ static class NBodySimulationDriver
                 try { solver.EnsureBarnesHutCapacity(); }
                 catch (Exception ex) { initError = CombineErrors(initError, $"BH alloc failed: {ex.Message}"); }
             }
-            else if (physicsMode == NBodyPhysicsMode.GridMonopole)
+            else if (physicsMode == NBodyPhysicsMode.GridMonopole && (stepSimulation || loadBodies))
             {
                 try { solver.EnsureGridFieldCapacity(); }
                 catch (Exception ex) { initError = CombineErrors(initError, $"Grid alloc failed: {ex.Message}"); }
@@ -297,18 +304,32 @@ static class NBodySimulationDriver
             if (stepSimulation)
                 solver.Step(deltaTime, gravity, timeScale, softening);
 
-            solver.SyncRenderBuffer();
-            positionsBuffer = solver.PositionsBuffer;
-            // Prefer hostRender from SyncRenderBuffer (already DtoH for Fuse); fall back to GPU centroid.
-            positionAverage = solver.TryComputeMassCentroidFromRenderHost(out var avg)
-                ? avg
-                : solver.ComputeMassCentroid();
-            cornerBias = Vector3.Dot(positionAverage - solver.InitialCentroid, solver.CornerDirection);
+            // Idle (Enabled=false): skip pack/DtoH/upload — keep last Positions Buffer for Fuse.
+            // Still sync once after Load Bodies so the frozen cloud shows new ICs.
+            var needRenderSync = stepSimulation || loadBodies || !solver.RenderOutputsFresh;
+            if (needRenderSync)
+            {
+                solver.SyncRenderBuffer();
+                positionsBuffer = solver.PositionsBuffer;
+                positionAverage = solver.TryComputeMassCentroidFromRenderHost(out var avg)
+                    ? avg
+                    : solver.ComputeMassCentroid();
+                cornerBias = Vector3.Dot(positionAverage - solver.InitialCentroid, solver.CornerDirection);
+                solver.CacheDiagnostics(positionAverage, cornerBias);
+            }
+            else
+            {
+                positionsBuffer = solver.PositionsBuffer;
+                positionAverage = solver.CachedPositionAverage;
+                cornerBias = solver.CachedCornerBias;
+            }
+
             scaleFactor = solver.ScaleFactor;
             meanRadiusRatio = solver.MeanRadiusRatio;
             simulationTime = solver.SimulationTime;
             deviceInfo = FormatDeviceInfo(solver);
-            MaybeAppendPhysicsTrace(bodyCount, positionAverage, cornerBias, deviceInfo);
+            if (needRenderSync)
+                MaybeAppendPhysicsTrace(bodyCount, positionAverage, cornerBias, deviceInfo);
             if (debugReadback)
                 positions = solver.DownloadPositions();
             bodyCount = solver.BodyCount;

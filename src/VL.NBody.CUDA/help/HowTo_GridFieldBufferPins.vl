@@ -59,7 +59,9 @@
   Load Body Count         Wire loader Count (~200k Forbes). Do not type by hand. 0 = skip load.
 
   Load Bodies             Bang to upload to CUDA. Near right of node.
-  Enabled                 false = freeze physics step; rightmost pin.
+  Enabled                 false = freeze physics AND skip per-frame GPU pack/DtoH/upload
+                          (idle). Positions Buffer keeps last frame for Fuse. Load Bodies
+                          still syncs once so new ICs appear while frozen. Rightmost pin.
 
   ── Grid field ──────────────────────────────────────────────────────
 
