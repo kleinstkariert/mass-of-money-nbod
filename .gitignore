@@ -3,17 +3,23 @@ bin/
 obj/
 out/
 build/
-lib/*.dll
-lib/*.pdb
-lib/*.xml
-lib/*.exp
-lib/*.lib
 *.exe
 *.dll
 *.pdb
 *.obj
 *.o
 *.cubin
+
+# Deployed Gamma file-ref binaries (required on every machine)
+!lib/
+!lib/*.dll
+!lib/*.deps.json
+
+# lib build sidecars (not needed to run Gamma)
+lib/*.pdb
+lib/*.xml
+lib/*.exp
+lib/*.lib
 
 # CUDA (keep embedded Gamma PTX in repo)
 *.ptx
@@ -46,7 +52,7 @@ Thumbs.db
 *.swp
 .idea/
 
-# Local data (keep samples + tracked Forbes demo CSVs; other custom/* stays private)
+# Local / large data dumps (keep samples + tracked Forbes demo CSVs)
 data/custom/*
 !data/custom/.gitkeep
 !data/custom/README.md
