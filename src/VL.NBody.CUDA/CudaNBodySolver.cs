@@ -326,22 +326,49 @@ sealed unsafe class CudaNBodySolver : IDisposable
 
         EnsureContext();
 
-        var (image, kind) = LoadEmbeddedKernelImage()
-            ?? throw new InvalidOperationException("Embedded kernel image not found. Run scripts\\build_nbody_ptx.ps1");
+        var images = LoadEmbeddedKernelImages();
+        if (images.Count == 0)
+            throw new InvalidOperationException("Embedded kernel image not found. Run scripts\\build_nbody_ptx.ps1");
 
-        fixed (byte* imagePtr = image)
+        Exception? lastLoadError = null;
+        foreach (var (image, kind) in images)
         {
-            CudaDriver.Check(CudaDriver.cuModuleLoadData(out module, (nint)imagePtr));
+            try
+            {
+                fixed (byte* imagePtr = image)
+                {
+                    CudaDriver.Check(CudaDriver.cuModuleLoadData(out module, (nint)imagePtr));
+                }
+
+                CudaDriver.Check(CudaDriver.cuModuleGetFunction(out forceKernel, module, "calculate_forces"));
+                CudaDriver.Check(CudaDriver.cuModuleGetFunction(out updateKernel, module, "update"));
+                CudaDriver.Check(CudaDriver.cuModuleGetFunction(out packKernel, module, "pack_positions"));
+                CudaDriver.Check(CudaDriver.cuModuleGetFunction(out centroidKernel, module, "reduce_centroid"));
+                barnesHut = new BarnesHutSolver(module);
+                gridField = new GridFieldSolver(module, gridFieldResolution);
+                kernelsLoaded = true;
+                lastError = "";
+                return;
+            }
+            catch (Exception ex)
+            {
+                lastLoadError = ex;
+                if (module != 0)
+                {
+                    CudaDriver.cuModuleUnload(module);
+                    module = 0;
+                }
+                forceKernel = updateKernel = packKernel = centroidKernel = 0;
+                barnesHut?.Dispose();
+                barnesHut = null;
+                gridField?.Dispose();
+                gridField = null;
+            }
         }
 
-        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out forceKernel, module, "calculate_forces"));
-        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out updateKernel, module, "update"));
-        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out packKernel, module, "pack_positions"));
-        CudaDriver.Check(CudaDriver.cuModuleGetFunction(out centroidKernel, module, "reduce_centroid"));
-        barnesHut = new BarnesHutSolver(module);
-        gridField = new GridFieldSolver(module, gridFieldResolution);
-        kernelsLoaded = true;
-        lastError = "";
+        var hint = "Kernel image incompatible with this GPU (need fatbin/PTX covering this SM). Rebuild with scripts\\build_nbody_ptx.ps1 (sm_75+).";
+        throw new InvalidOperationException(
+            FormatCudaError($"{hint} Last error: {lastLoadError?.Message ?? "unknown"}"));
     }
 
     static int SelectCudaDevice(out string name)
@@ -1161,10 +1188,12 @@ sealed unsafe class CudaNBodySolver : IDisposable
         BhCubSort.BindCudaDevice(deviceIndex);
     }
 
-    static (byte[] image, string kind)? LoadEmbeddedKernelImage()
+    static List<(byte[] image, string kind)> LoadEmbeddedKernelImages()
     {
+        var results = new List<(byte[] image, string kind)>();
         var asm = typeof(CudaNBodySolver).Assembly;
-        foreach (var suffix in new[] { "nbody_kernels.cubin", "nbody_kernels.ptx" })
+        // Prefer multi-arch fatbin; legacy cubin/ptx kept as fallbacks.
+        foreach (var suffix in new[] { "nbody_kernels.fatbin", "nbody_kernels.cubin", "nbody_kernels.ptx" })
         {
             var name = asm.GetManifestResourceNames()
                 .FirstOrDefault(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
@@ -1175,10 +1204,13 @@ sealed unsafe class CudaNBodySolver : IDisposable
                 continue;
             using var ms = new MemoryStream();
             stream.CopyTo(ms);
-            return (ms.ToArray(), suffix.EndsWith(".cubin") ? "cubin" : "ptx");
+            var kind = suffix.EndsWith(".fatbin", StringComparison.OrdinalIgnoreCase) ? "fatbin"
+                : suffix.EndsWith(".cubin", StringComparison.OrdinalIgnoreCase) ? "cubin"
+                : "ptx";
+            results.Add((ms.ToArray(), kind));
         }
 
-        return null;
+        return results;
     }
 
     void FreeDeviceMemory()

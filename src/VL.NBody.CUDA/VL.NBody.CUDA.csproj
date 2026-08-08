@@ -25,6 +25,7 @@
     <PackageReference Include="Stride.Graphics" Version="4.2.1.2487" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="kernels\nbody_kernels.fatbin" Condition="Exists('kernels\nbody_kernels.fatbin')" />
     <EmbeddedResource Include="kernels\nbody_kernels.cubin" Condition="Exists('kernels\nbody_kernels.cubin')" />
     <EmbeddedResource Include="kernels\nbody_kernels.ptx" Condition="Exists('kernels\nbody_kernels.ptx')" />
   </ItemGroup>

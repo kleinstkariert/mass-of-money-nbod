@@ -21,9 +21,11 @@ lib/*.xml
 lib/*.exp
 lib/*.lib
 
-# CUDA (keep embedded Gamma PTX in repo)
+# CUDA (keep multi-arch fatbin + PTX in repo for rebuilds without nvcc)
 *.ptx
+*.fatbin
 !src/VL.NBody.CUDA/kernels/nbody_kernels.ptx
+!src/VL.NBody.CUDA/kernels/nbody_kernels.fatbin
 
 # VL dev artifacts
 artifacts/

@@ -76,7 +76,7 @@ Optional stabilization pins default to **identity** (Newtonian). CSV load: `NBod
 
 ## Hardware
 
-RTX 4080 Laptop, CUDA 13.3, sm_89.
+RTX 4080 Laptop / RTX 2080 Ti (and similar). Kernels ship as multi-arch fatbin (`sm_75`+`sm_86`+`sm_89` + `compute_75` PTX). Rebuild: `scripts\build_nbody_ptx.ps1`.
 
 ---
 

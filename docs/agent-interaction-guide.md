@@ -20,7 +20,7 @@ Also follow Schaufler communication rules: label **requirement** | **verified fa
 
 | Item | Value |
 |------|-------|
-| GPU | RTX 4080 Laptop, CUDA 13.3, sm_89 |
+| GPU | RTX 4080 Laptop (dev) / RTX 2080 Ti (show); CUDA 13.3; fatbin sm_75+86+89 |
 | Gamma | **7.3** validated / **7.2** OK — quit before DLL rebuild |
 | DLL | `lib\VL.NBody.CUDA.dll` + `lib\bh_cub_sort.dll` (file reference) |
 | Build | `scripts\build_deploy.ps1` (preferred) |
