@@ -11,22 +11,30 @@ Student and developer setup for **Mass of Money** / `VL.NBody.CUDA`.
 | Requirement | Detail |
 |-------------|--------|
 | **OS** | Windows x64 |
-| **GPU** | NVIDIA CUDA-capable GPU (verified: RTX 4080 Laptop) |
-| **Driver** | Current NVIDIA Studio / Game Ready driver with CUDA runtime |
+| **GPU** | NVIDIA Turing+ (sm_75+), e.g. RTX 2080 Ti / 3080 / 4080 |
+| **Driver** | Studio / Game Ready with `nvidia-smi` **CUDA Version ≥ 13.3** |
 | **vvvv gamma** | **7.3** validated (also works on **7.2**) |
 | **This repo** | Clone or zip from tutor — includes `lib\` DLLs after build |
 
-You do **not** need the CUDA Toolkit or Visual Studio for day-to-day patch work (only to rebuild the DLL yourself).
+You do **not** need the CUDA Toolkit or Visual Studio for day-to-day patch work (only to rebuild the DLL yourself).  
+Kernels in `lib\VL.NBody.CUDA.dll` are built with **CUDA Toolkit 13.3** (multi-arch fatbin: `sm_75` / `sm_86` / `sm_89`). The **driver** on each machine must support that CUDA version — check with `nvidia-smi` (top-right **CUDA Version**).
+
+| Init / runtime error | Likely cause | Fix |
+|----------------------|--------------|-----|
+| `unsupported toolchain` | Driver too old for Toolkit 13.3 PTX | Update NVIDIA driver until `nvidia-smi` shows CUDA ≥ 13.3 |
+| `device kernel image is invalid` | Wrong GPU arch or stale DLL | Pull latest `lib\`, confirm Turing+ GPU |
+| Body Count = 0 with brief Init Error | Kernel load failed (above) | Fix driver / DLL, then Load Bodies again |
 
 ### Verified environment (dev machine)
 
 | Component | Version |
 |-----------|---------|
 | GPU | NVIDIA GeForce RTX 4080 Laptop (12 GB) |
-| Driver | Studio 610.62 |
-| CUDA | 13.3 |
+| Driver | Studio 610.62 (`nvidia-smi` CUDA Version ≥ 13.3) |
+| CUDA Toolkit (rebuild only) | 13.3 |
 | Gamma | **7.3** (also **7.2**) |
 | VL.Nvidia.CUDA | 0.2.3 (reference patterns only — not a substitute for this library) |
+| Also validated | RTX 2080 Ti (needs driver CUDA ≥ 13.3; kernels include sm_75) |
 
 ---
 

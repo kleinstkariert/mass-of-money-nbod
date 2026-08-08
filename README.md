@@ -2,7 +2,9 @@
 
 GPU **N-body** gravity simulation for [vvvv gamma](https://visualprogramming.net/), used in the **Mass of Money** project (Schaufler). Bodies attract each other on the GPU; Gamma + Fuse draw the cloud.
 
-**Validated on:** NVIDIA RTX 4080 Laptop · Studio Driver · CUDA 13.x · **vvvv gamma 7.3** (also works with 7.2).
+**Validated on:** NVIDIA RTX 4080 Laptop · Studio Driver · CUDA Toolkit 13.3 · **vvvv gamma 7.3** (also works with 7.2). Also targets Turing+ GPUs (e.g. RTX 2080 Ti) via multi-arch kernels (`sm_75`+).
+
+**Runtime requirement (every machine):** NVIDIA driver whose `nvidia-smi` reports **CUDA Version ≥ 13.3**. You do **not** need the CUDA Toolkit installed to *run* patches — only a new enough **display driver**. If Init Error says `unsupported toolchain` or `device kernel image is invalid`, update the GPU driver first.
 
 ## Credits
 
@@ -45,15 +47,16 @@ Ship a **working public NuGet** so anyone can add `VL.NBody.CUDA` from Gamma’s
 
 ### What you need
 
-1. **Windows** PC with an **NVIDIA** GPU (CUDA).
-2. **vvvv gamma** 7.2 or 7.3 installed.
-3. This repository cloned (or a zip from your tutor).
-4. In Gamma, packages you will typically use with the demos:
+1. **Windows** PC with an **NVIDIA** GPU (Turing or newer — e.g. 20-series / 30 / 40).
+2. **NVIDIA driver** with `nvidia-smi` → **CUDA Version ≥ 13.3** (update Game Ready / Studio driver if lower).
+3. **vvvv gamma** 7.2 or 7.3 installed.
+4. This repository cloned (or a zip from your tutor).
+5. In Gamma, packages you will typically use with the demos:
    - **VL.Stride** (graphics)
    - **VL.Fuse** (particle rendering)
    - This library via **file**, not NuGet (next section)
 
-You do **not** need to install the CUDA Toolkit or Visual Studio unless you rebuild the DLL yourself.
+You do **not** need to install the CUDA Toolkit or Visual Studio unless you rebuild the DLL yourself. The shipped kernels were built with Toolkit **13.3**, so the **driver** on every PC must be new enough for that CUDA version.
 
 ### Add the library (file reference — current supported way)
 
