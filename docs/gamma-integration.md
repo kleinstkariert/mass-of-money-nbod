@@ -56,6 +56,8 @@ Prefer the dedicated process nodes (Jul 2026):
 | `Graphics Device` | Stride GraphicsDevice | **required** |
 | `Positions Buffer` | Stride Buffer (Vector3) | **one consumer** — Fuse `BufferIn` only |
 | `Load Bodies` | bang | After spreads or CSV buffers ready |
+| `Add Positions` / `Add Masses` | spreads | Bodies to inject while running |
+| `Add Objects` | bang | Append those bodies; **does not** reset live positions |
 | `Load Body Count` | int | From `NBodyCsvBufferLoader.Count` when using buffers |
 | `Debug Readback` | bool | optional CPU spread (default off) |
 | `Is Gpu Ready` | bool | |

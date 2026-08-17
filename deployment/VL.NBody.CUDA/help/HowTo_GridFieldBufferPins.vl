@@ -18,7 +18,7 @@
     3 Body Masses Buffer
     4 Body Velocities Buffer
     5 Delta Time … (then Gravity, Time Scale, Load Body Count, …)
-    … Load Bodies (near right) · Enabled (rightmost)
+    … Add Positions · Add Masses · Add Objects · Load Bodies (near right) · Enabled (rightmost)
 
   Typical wiring:
     Graphics Device (Stride/Fuse) → NBodyCsvBufferLoader + simulation
@@ -59,6 +59,11 @@
   Load Body Count         Wire loader Count (~200k Forbes). Do not type by hand. 0 = skip load.
 
   Load Bodies             Bang to upload to CUDA. Near right of node.
+  Add Positions           Spread of Vector3 to append (usually one). Not a Load Bodies reset.
+  Add Masses              Spread of float. One value is reused for every added position. Must be > 0.
+  Add Objects             Bang to append Add Positions/Masses onto the live sim. Existing bodies
+                          keep current GPU positions/velocities. New bodies start at v = 0.
+                          Simulation time and virial-on-load are not reset. Body Count increases.
   Enabled                 false = freeze physics AND skip per-frame GPU pack/DtoH/upload
                           (idle). Positions Buffer keeps last frame for Fuse. Load Bodies
                           still syncs once so new ICs appear while frozen. Rightmost pin.
@@ -96,7 +101,7 @@
   Corner Bias             BH/grid regression metric (large drift → investigate).
   Scale Factor            Comoving a(t) when expansion on.
   Mean Radius Ratio       Rg(t)/Rg(0) — student Qg spirit; tune anti-collapse with H0/softening.
-  Simulation Time         Accumulated dt; resets on Load Bodies.
+  Simulation Time         Accumulated dt; resets on Load Bodies, not on Add Objects.
 
   ── Quick presets (see stabilization_presets.csv) ───────────────────
 

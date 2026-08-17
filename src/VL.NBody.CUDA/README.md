@@ -25,9 +25,11 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler). Gamma **7.3** / *
 
 Shared pins: `Graphics Device`, `Load Bodies`, `Delta Time`, `Gravity`, `Time Scale`, `Positions Buffer` (out), `Debug Readback`.
 
-**`NBodyGridFieldBufferSimulation` pin order (left → right):** Graphics Device → Positions Buffer → Masses Buffer → Velocities Buffer → Delta Time → … → Load Bodies → Enabled.
+**`NBodyGridFieldBufferSimulation` pin order (left → right):** Graphics Device → Positions Buffer → Masses Buffer → Velocities Buffer → Delta Time → … → Add Positions → Add Masses → Add Objects → Load Bodies → Enabled.
 
 Buffer load: wire `NBodyCsvBufferLoader` **Positions / Masses / Velocities** buffers + **Count** → bang **Load Bodies**. Wire **Colors Buffer** to Fuse for rendering.
+
+**Add Objects (runtime):** bang **Add Objects** while the sim is running. **Add Positions** + **Add Masses** (spreads) are appended; existing GPU positions/velocities are kept. New bodies start at velocity 0. One mass is reused for every added position. Does **not** reset simulation time or trigger Virial Scale On Load.
 
 **Demo CSV:** `data/custom/200kPosbasedOnForbesGeoSimulated_Velocities.csv` (see `gamma/tests/GPU_NBodyGridFiled_LoadCSV.vl`).
 

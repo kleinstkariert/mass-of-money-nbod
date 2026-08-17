@@ -491,6 +491,99 @@ sealed unsafe class CudaNBodySolver : IDisposable
         SetBodiesFromHost(positions, velocities, masses, count);
     }
 
+    /// <summary>
+    /// Append bodies without resetting existing GPU positions/velocities or simulation time.
+    /// New velocities are zero. If masses.Count is 1, that mass is used for every added position.
+    /// </summary>
+    public void AddBodies(Spread<Vector3> positions, Spread<float> masses)
+    {
+        if (!ready)
+            throw new InvalidOperationException("CUDA is not available. Build PTX via scripts/build_nbody_ptx.ps1");
+
+        var addCount = positions.Count;
+        if (addCount <= 0)
+            throw new ArgumentException("Add Objects needs at least one position.");
+        if (masses.Count <= 0)
+            throw new ArgumentException("Add Objects needs at least one mass.");
+
+        var addPos = new Vector3[addCount];
+        var addMass = new float[addCount];
+        var addVel = new Vector3[addCount];
+        for (var i = 0; i < addCount; i++)
+        {
+            addPos[i] = positions[i];
+            addMass[i] = masses[Math.Min(i, masses.Count - 1)];
+            if (addMass[i] <= 0f)
+                throw new ArgumentException($"Add Objects mass must be > 0 (index {i}).");
+        }
+
+        if (bodyCount == 0)
+        {
+            SetBodiesFromHost(addPos, addVel, addMass, addCount);
+            return;
+        }
+
+        EnsureContext();
+        EnsureKernelsLoaded();
+
+        var oldCount = bodyCount;
+        var newCount = oldCount + addCount;
+        var oldPos = new float4[oldCount];
+        var oldVel = new float4[oldCount];
+        DownloadPhysicsState(oldPos, oldVel, oldCount);
+
+        ReallocatePhysicsBuffers(newCount);
+
+        Array.Copy(oldPos, hostPos, oldCount);
+        Array.Copy(oldVel, hostVel, oldCount);
+        for (var i = 0; i < addCount; i++)
+        {
+            var p = addPos[i];
+            hostPos[oldCount + i] = new float4(p.X, p.Y, p.Z, addMass[i]);
+            hostVel[oldCount + i] = new float4(0f, 0f, 0f, 0f);
+        }
+
+        UploadAll();
+        renderOutputsFresh = false;
+
+        if (physicsMode == NBodyPhysicsMode.BarnesHut)
+            EnsureBarnesHutCapacity();
+        else if (physicsMode == NBodyPhysicsMode.GridMonopole)
+            EnsureGridFieldCapacity();
+    }
+
+    void DownloadPhysicsState(float4[] pos, float4[] vel, int count)
+    {
+        if (count <= 0 || posDevice == 0 || velDevice == 0)
+            throw new InvalidOperationException("Cannot add objects: no live GPU body state.");
+
+        EnsureContext();
+        fixed (float4* p = pos)
+            CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2((nint)p, posDevice, (ulong)(count * Float4Bytes)));
+        fixed (float4* v = vel)
+            CudaDriver.Check(CudaDriver.cuMemcpyDtoH_v2((nint)v, velDevice, (ulong)(count * Float4Bytes)));
+    }
+
+    /// <summary>Grow pos/vel/acc/render storage. Leaves cluster buffers and simulation time intact.</summary>
+    void ReallocatePhysicsBuffers(int count)
+    {
+        if (posDevice != 0) CudaDriver.cuMemFree_v2(posDevice);
+        if (velDevice != 0) CudaDriver.cuMemFree_v2(velDevice);
+        if (accDevice != 0) CudaDriver.cuMemFree_v2(accDevice);
+        if (renderPackDevice != 0) CudaDriver.cuMemFree_v2(renderPackDevice);
+        if (centroidPartial != 0) CudaDriver.cuMemFree_v2(centroidPartial);
+        posDevice = velDevice = accDevice = renderPackDevice = centroidPartial = 0;
+        centroidBlocks = 0;
+
+        bodyCount = count;
+        hostPos = new float4[count];
+        hostVel = new float4[count];
+
+        EnsurePositionStorage();
+        CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out velDevice, (ulong)(count * Float4Bytes)));
+        CudaDriver.Check(CudaDriver.cuMemAlloc_v2(out accDevice, (ulong)(count * Float4Bytes)));
+    }
+
     public void EnsureGridFieldCapacity()
     {
         if (!ready || bodyCount == 0 || gridField == null)
