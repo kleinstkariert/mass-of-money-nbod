@@ -47,6 +47,7 @@ Prefer the dedicated process nodes (Jul 2026):
 | `NBodyBarnesHutSimulation` | LBVH tree |
 | `NBodyCsvBufferLoader` | CSV → GPU buffers + Count |
 | `MassToDiameter` | Masses Buffer → Diameters Buffer (`Scale` = one overall float) |
+| `ClosestToViewCenter` | Top-N nearest in-view → Ids + 2D view positions (0..1) |
 | `SphereSpread` / `TorusSpread` | Simple ICs |
 | `NBodySimulation` | Legacy alias → all-pairs |
 

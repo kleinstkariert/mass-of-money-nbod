@@ -16,7 +16,19 @@ static class StrideBufferDownload
 
         try
         {
-            buffer.GetData(commandList, destination);
+            // Stride GetData copies destination.Length elements — use a tight array so we
+            // never pull the full particle buffer when only the first N are needed.
+            if (destination.Length == count)
+            {
+                buffer.GetData(commandList, destination);
+            }
+            else
+            {
+                var slice = new Vector3[count];
+                buffer.GetData(commandList, slice);
+                Array.Copy(slice, destination, count);
+            }
+
             commandList.Flush();
             return true;
         }
@@ -37,7 +49,17 @@ static class StrideBufferDownload
 
         try
         {
-            buffer.GetData(commandList, destination);
+            if (destination.Length == count)
+            {
+                buffer.GetData(commandList, destination);
+            }
+            else
+            {
+                var slice = new float[count];
+                buffer.GetData(commandList, slice);
+                Array.Copy(slice, destination, count);
+            }
+
             commandList.Flush();
             return true;
         }

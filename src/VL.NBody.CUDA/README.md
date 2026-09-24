@@ -23,10 +23,13 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler). Gamma **7.3** / *
 | `NBodyCsvLoader` | Load CSV → spreads (legacy) |
 | `NBodyCsvBufferLoader` | Load CSV → GPU buffers (positions, velocities, colors, masses) |
 | `MassToDiameter` | Masses Buffer → Diameters Buffer (sphere ∛volume × overall `Scale`) |
+| `ClosestToViewCenter` | Positions Buffer + ViewProjection → top-N IDs + Vector3 spread nearest screen center |
 
 Shared pins: `Graphics Device`, `Load Bodies`, `Delta Time`, `Gravity`, `Time Scale`, `Positions Buffer` (out), `Debug Readback`.
 
 **`MassToDiameter`:** wire loader/sim `Masses Buffer` + `Count` + one float `Scale` (overall draw size, not a spread). Output `Diameters Buffer` → Fuse `BufferIn` / `GetItem` → particle Size. Rebuilds when mass buffer, count, or Scale changes.
+
+**`ClosestToViewCenter`:** wire `Positions Buffer` + `Body Count` + `Camera Component → ViewProjectionMatrix`. Only the first **Candidate Count** (~3400) are read back — not the full buffer. Ranks nearest-in-view by camera depth. Outputs `Ids` + **`View Positions`** as Vector2 in **0..1** (aspect already in the projection; optional `Output Size` → pixels; `Origin Top Left` default true for overlays). `Enabled` false skips the readback and keeps the last result.
 
 **`NBodyGridFieldBufferSimulation` pin order (left → right):** Graphics Device → Positions Buffer → Masses Buffer → Velocities Buffer → Delta Time → … → Add Positions → Add Masses → Add Objects → Load Bodies → Enabled.
 
