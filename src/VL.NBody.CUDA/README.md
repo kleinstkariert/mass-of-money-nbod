@@ -22,8 +22,11 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler). Gamma **7.3** / *
 | `TorusSpread` | Uniform random positions inside a torus (donut) |
 | `NBodyCsvLoader` | Load CSV → spreads (legacy) |
 | `NBodyCsvBufferLoader` | Load CSV → GPU buffers (positions, velocities, colors, masses) |
+| `MassToDiameter` | Masses Buffer → Diameters Buffer (sphere ∛volume × overall `Scale`) |
 
 Shared pins: `Graphics Device`, `Load Bodies`, `Delta Time`, `Gravity`, `Time Scale`, `Positions Buffer` (out), `Debug Readback`.
+
+**`MassToDiameter`:** wire loader/sim `Masses Buffer` + `Count` + one float `Scale` (overall draw size, not a spread). Output `Diameters Buffer` → Fuse `BufferIn` / `GetItem` → particle Size. Rebuilds when mass buffer, count, or Scale changes.
 
 **`NBodyGridFieldBufferSimulation` pin order (left → right):** Graphics Device → Positions Buffer → Masses Buffer → Velocities Buffer → Delta Time → … → Add Positions → Add Masses → Add Objects → Load Bodies → Enabled.
 
