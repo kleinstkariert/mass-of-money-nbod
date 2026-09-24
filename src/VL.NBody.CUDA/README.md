@@ -29,7 +29,7 @@ Shared pins: `Graphics Device`, `Load Bodies`, `Delta Time`, `Gravity`, `Time Sc
 
 **`MassToDiameter`:** wire loader/sim `Masses Buffer` + `Count` + one float `Scale` (overall draw size, not a spread). Output `Diameters Buffer` → Fuse `BufferIn` / `GetItem` → particle Size. Rebuilds when mass buffer, count, or Scale changes.
 
-**`ClosestToViewCenter`:** wire `Positions Buffer` + `Body Count` + `Camera Component → ViewProjectionMatrix`. Only the first **Candidate Count** (~3400) are read back — not the full buffer. Ranks nearest-in-view by camera depth. Outputs `Ids` + **`View Positions`** as Vector2 in **0..1** (aspect already in the projection; optional `Output Size` → pixels; `Origin Top Left` default true for overlays). `Enabled` false skips the readback and keeps the last result.
+**`ClosestToViewCenter`:** wire `Positions Buffer` + `Body Count` + `Camera Component → ViewProjectionMatrix`. Only the first **Candidate Count** (~3400) are read back. Score blends **camera depth** and **screen-center** (`Center Weight` 0.5 = average). Outputs `Ids` + **`View Positions`** (0..1; optional `Output Size` → pixels). **`Update Every`** default 2 skips every other frame to cut readback cost; raise it if still heavy. `Enabled` false keeps the last result.
 
 **`NBodyGridFieldBufferSimulation` pin order (left → right):** Graphics Device → Positions Buffer → Masses Buffer → Velocities Buffer → Delta Time → … → Add Positions → Add Masses → Add Objects → Load Bodies → Enabled.
 

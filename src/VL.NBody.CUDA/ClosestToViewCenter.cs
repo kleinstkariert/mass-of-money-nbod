@@ -3,24 +3,27 @@ using Stride.Graphics;
 namespace VL.NBody.CUDA;
 
 /// <summary>
-/// Pick the particles closest to the camera that are still inside the view frustum.
-/// Intended for the first <c>Candidate Count</c> entries in the positions buffer
-/// (e.g. ~3400 billionaires). Returns original slice indices and 2D view positions
-/// (normalized 0..1) for overlay graphics — not a GPU buffer.
+/// Pick in-view particles that are both near the camera and near the screen center.
+/// Intended for the first <c>Candidate Count</c> buffer entries (e.g. ~3400 billionaires).
+/// Returns Ids and 2D view positions (0..1) for overlays — not a GPU buffer.
 /// </summary>
 /// <remarks>
-/// Wire <c>Camera Component → ViewProjectionMatrix</c>. Aspect ratio is already in
-/// that matrix — no renderer resolution needed for 0..1 coords. Pass
-/// <paramref name="outputSize"/> (width, height) only if you want pixel coordinates.
-/// Only the first <paramref name="candidateCount"/> positions are read back from the GPU.
+/// Wire <c>Camera Component → ViewProjectionMatrix</c>. Score is a blend of normalized
+/// camera depth and NDC distance to screen center (<paramref name="centerWeight"/> =
+/// 0.5 averages both). Only the first <paramref name="candidateCount"/> positions are
+/// read back. Raise <paramref name="updateEvery"/> to skip frames and cut cost.
 /// </remarks>
 [ProcessNode]
 public sealed class ClosestToViewCenter
 {
+    /// <summary>Max NDC radius inside the view frustum (corner of the screen).</summary>
+    const float MaxScreenDistInView = 1.41421356f; // √2
+
     Vector3[]? hostPositions;
     Candidate[]? scratch;
     Spread<int> lastIds = Spread.Create<int>();
     Spread<Vector2> lastViewPositions = Spread.Create<Vector2>();
+    int frameCounter;
 
     public void Update(
         out Spread<int> ids,
@@ -34,9 +37,20 @@ public sealed class ClosestToViewCenter
         bool requireInView = true,
         bool originTopLeft = true,
         Vector2 outputSize = default,
+        float centerWeight = 0.5f,
+        int updateEvery = 2,
         bool enabled = true)
     {
         if (!enabled)
+        {
+            ids = lastIds;
+            viewPositions = lastViewPositions;
+            return;
+        }
+
+        var every = Math.Max(1, updateEvery);
+        frameCounter++;
+        if (frameCounter % every != 0 && lastIds.Count > 0)
         {
             ids = lastIds;
             viewPositions = lastViewPositions;
@@ -77,8 +91,9 @@ public sealed class ClosestToViewCenter
             return;
         }
 
+        ScoreCandidates(valid, Math.Clamp(centerWeight, 0f, 1f));
+
         var take = Math.Min(topCount, valid);
-        // Partial sort: only order the nearest `take` (avoids full sort of all in-view).
         Array.Sort(scratch!, 0, valid, CandidateComparer.Instance);
 
         var idBuilder = new SpreadBuilder<int>(take);
@@ -111,8 +126,6 @@ public sealed class ClosestToViewCenter
             var world = hostPositions![i];
             var clip = Vector4.Transform(new Vector4(world, 1f), viewProjection);
 
-            // After View*Projection, W > 0 means in front of the near plane.
-            // Smaller W ≈ closer to the camera (view-space depth).
             if (clip.W <= 1e-6f)
                 continue;
 
@@ -121,14 +134,12 @@ public sealed class ClosestToViewCenter
             var ndcY = clip.Y * invW;
             var ndcZ = clip.Z * invW;
 
-            // Stride / D3D NDC: xy in [-1,1], z in [0,1].
             if (requireInView
                 && (ndcX < -1f || ndcX > 1f || ndcY < -1f || ndcY > 1f || ndcZ < 0f || ndcZ > 1f))
             {
                 continue;
             }
 
-            // 0..1 within the view. Aspect is already baked into the projection matrix.
             var u = ndcX * 0.5f + 0.5f;
             var v = originTopLeft
                 ? 0.5f - ndcY * 0.5f
@@ -142,15 +153,43 @@ public sealed class ClosestToViewCenter
                 i,
                 view,
                 clip.W,
-                ndcX * ndcX + ndcY * ndcY);
+                MathF.Sqrt(ndcX * ndcX + ndcY * ndcY),
+                score: 0f);
         }
 
         return valid;
     }
 
+    void ScoreCandidates(int valid, float centerWeight)
+    {
+        var minDepth = float.MaxValue;
+        var maxDepth = float.MinValue;
+        for (var i = 0; i < valid; i++)
+        {
+            var d = scratch![i].CameraDepth;
+            if (d < minDepth) minDepth = d;
+            if (d > maxDepth) maxDepth = d;
+        }
+
+        var depthRange = MathF.Max(maxDepth - minDepth, 1e-6f);
+        var depthWeight = 1f - centerWeight;
+
+        for (var i = 0; i < valid; i++)
+        {
+            ref var c = ref scratch![i];
+            var normDepth = (c.CameraDepth - minDepth) / depthRange;
+            var normScreen = MathF.Min(c.ScreenDist / MaxScreenDistInView, 1f);
+            c = new Candidate(
+                c.Id,
+                c.ViewPosition,
+                c.CameraDepth,
+                c.ScreenDist,
+                depthWeight * normDepth + centerWeight * normScreen);
+        }
+    }
+
     void EnsureHost(int count)
     {
-        // Exact size so GetData never pulls more than Candidate Count from a large buffer.
         if (hostPositions == null || hostPositions.Length != count)
             hostPositions = new Vector3[count];
         if (scratch == null || scratch.Length < count)
@@ -162,14 +201,16 @@ public sealed class ClosestToViewCenter
         public readonly int Id;
         public readonly Vector2 ViewPosition;
         public readonly float CameraDepth;
-        public readonly float ScreenDistSq;
+        public readonly float ScreenDist;
+        public readonly float Score;
 
-        public Candidate(int id, Vector2 viewPosition, float cameraDepth, float screenDistSq)
+        public Candidate(int id, Vector2 viewPosition, float cameraDepth, float screenDist, float score)
         {
             Id = id;
             ViewPosition = viewPosition;
             CameraDepth = cameraDepth;
-            ScreenDistSq = screenDistSq;
+            ScreenDist = screenDist;
+            Score = score;
         }
     }
 
@@ -177,10 +218,6 @@ public sealed class ClosestToViewCenter
     {
         public static readonly CandidateComparer Instance = new();
 
-        public int Compare(Candidate a, Candidate b)
-        {
-            var byDepth = a.CameraDepth.CompareTo(b.CameraDepth);
-            return byDepth != 0 ? byDepth : a.ScreenDistSq.CompareTo(b.ScreenDistSq);
-        }
+        public int Compare(Candidate a, Candidate b) => a.Score.CompareTo(b.Score);
     }
 }
