@@ -1,6 +1,6 @@
 # Stabilization presets (pin value sets)
 
-CSV tables of **recommended Gamma pin values** from student research (Group #1 Forbes seminar + Group #2 FMM playground). These are **not** particle datasets.
+CSV tables of **recommended Gamma pin values** from the Group #1 and Group #2 research. These are **not** particle datasets.
 
 | File | Contents |
 |------|----------|

@@ -14,9 +14,9 @@ Stabilization controls in VL.NBody.CUDA (expansion / `H0`, virial on load, veloc
 
 | Person | Role |
 |--------|------|
-| **Mehmet Emir Karasar** | Student author |
-| **Burak Kaan Ozalp** | Student author |
-| **Sinan Cavusoglu** | Student author; public code host |
+| **Mehmet Emir Karasar** | Author |
+| **Burak Kaan Ozalp** | Author |
+| **Sinan Cavusoglu** | Author; public code host |
 
 **Primary public repository used for this work:**
 
@@ -33,7 +33,7 @@ Stabilization controls in VL.NBody.CUDA (expansion / `H0`, virial on load, veloc
 
 | Person | Role |
 |--------|------|
-| **Alexander Benedix Robles** | Student author (sole name on the English presentation PDF); GitHub [@alexanderbenedix](https://github.com/alexanderbenedix) |
+| **Alexander Benedix Robles** | Author (sole name on the English presentation PDF); GitHub [@alexanderbenedix](https://github.com/alexanderbenedix) |
 
 **Materials used for this work:**
 

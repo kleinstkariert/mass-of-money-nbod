@@ -1,7 +1,7 @@
 # Gamma integration (GPU)
 
 **Gamma:** 7.3 validated (also 7.2). **Install:** file reference to `lib\VL.NBody.CUDA.dll` — not public NuGet yet.  
-**Setup for students:** [`setup.md`](setup.md) · **Credits:** [`CREDITS.md`](../CREDITS.md)
+**Setup:** [`setup.md`](setup.md) · **Credits:** [`CREDITS.md`](../CREDITS.md)
 
 ## Build
 

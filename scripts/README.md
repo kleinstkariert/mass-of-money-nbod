@@ -8,4 +8,4 @@
 | `pack_vl_nbody.ps1` | Pack NuGet under `deployment/` (public install not ready) |
 | `benchmark_bh.ps1` | Headless BH timing |
 
-Students normally only need a prebuilt `lib\` and Gamma — see [`docs/setup.md`](../docs/setup.md).
+Day-to-day use needs the prebuilt `lib\` folder and Gamma. See [`docs/setup.md`](../docs/setup.md).

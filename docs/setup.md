@@ -1,6 +1,6 @@
 # Setup
 
-Student and developer setup for **Mass of Money** / `VL.NBody.CUDA`.
+Setup for `VL.NBody.CUDA`.
 
 **Credits / seminar sources:** [`CREDITS.md`](../CREDITS.md) · [`references.md`](references.md)
 
@@ -14,7 +14,7 @@ Student and developer setup for **Mass of Money** / `VL.NBody.CUDA`.
 | **GPU** | NVIDIA Turing+ (sm_75+), e.g. RTX 2080 Ti / 3080 / 4080 |
 | **Driver** | Studio / Game Ready with `nvidia-smi` **CUDA Version ≥ 13.3** |
 | **vvvv gamma** | **7.3** validated (also works on **7.2**) |
-| **This repo** | Clone or zip from tutor — includes `lib\` DLLs after build |
+| **This repo** | Clone this repository. It includes the `lib\` DLLs. |
 
 You do **not** need the CUDA Toolkit or Visual Studio for day-to-day patch work (only to rebuild the DLL yourself).  
 Kernels in `lib\VL.NBody.CUDA.dll` are built with **CUDA Toolkit 13.3** (multi-arch fatbin: `sm_75` / `sm_86` / `sm_89`). The **driver** on each machine must support that CUDA version — check with `nvidia-smi` (top-right **CUDA Version**).
@@ -106,7 +106,7 @@ Only if you change kernels / C# and need a new DLL:
 .\scripts\build_deploy.ps1
 ```
 
-Optional headless physics regression (not required for student patches):
+Optional headless physics regression (not required for Gamma patches):
 
 ```powershell
 .\scripts\validate_physics.ps1

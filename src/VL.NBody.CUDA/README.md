@@ -1,6 +1,6 @@
 # VL.NBody.CUDA
 
-GPU N-body simulation nodes for **Mass of Money** (Schaufler). Gamma **7.3** / **7.2**. Install via **file reference** to `lib\VL.NBody.CUDA.dll` until public NuGet is ready. Credits: [`CREDITS.md`](../../CREDITS.md).
+GPU N-body nodes for vvvv gamma **7.3** / **7.2**. Install by file reference to `lib\VL.NBody.CUDA.dll` until public NuGet is ready. Credits: [`CREDITS.md`](../../CREDITS.md).
 
 ## Nodes (`NBody.CUDA`)
 
@@ -12,7 +12,7 @@ GPU N-body simulation nodes for **Mass of Money** (Schaufler). Gamma **7.3** / *
 | `NBodyGridFieldBufferSimulation` | Same physics; **MoM primary** — all ICs from GPU buffers | Positions / Masses / Velocities Buffer + Count |
 | `NBodySimulation` | Legacy alias → all-pairs | Existing patches |
 
-**Help (F1):** `HowTo_GridFieldBufferPins` — full pin guide + student presets. `HowTo_InitialConditions`, `Explanation_PhysicsAlgorithms`.
+**Help (F1):** `HowTo_GridFieldBufferPins` — full pin guide and presets. `HowTo_InitialConditions`, `Explanation_PhysicsAlgorithms`.
 
 ### Initial conditions
 

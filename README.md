@@ -1,21 +1,35 @@
-# Mass of Money — N-Body CUDA (Schaufler 2026)
+# VL.NBody.CUDA
 
-GPU **N-body** gravity simulation for [vvvv gamma](https://visualprogramming.net/), used in the **Mass of Money** project (Schaufler). Bodies attract each other on the GPU; Gamma + Fuse draw the cloud.
+C# library for GPU N-body gravity. CUDA kernels move many bodies when each body attracts the others. [vvvv gamma](https://visualprogramming.net/) nodes expose that simulation, so a patch can run it and draw the positions with Stride and Fuse.
 
-**Validated on:** NVIDIA RTX 4080 Laptop · Studio Driver · CUDA Toolkit 13.3 · **vvvv gamma 7.3** (also works with 7.2). Also targets Turing+ GPUs (e.g. RTX 2080 Ti) via multi-arch kernels (`sm_75`+).
+The library was built for the LED piece **Cosmology of Capital**, in the exhibition **Mass of Money** (Quadrature, Schaufler 2026).
 
-**Runtime requirement (every machine):** NVIDIA driver whose `nvidia-smi` reports **CUDA Version ≥ 13.3**. You do **not** need the CUDA Toolkit installed to *run* patches — only a new enough **display driver**. If Init Error says `unsupported toolchain` or `device kernel image is invalid`, update the GPU driver first.
+**Runs on:** Windows, an NVIDIA GPU from Turing onward (for example RTX 2080 Ti or RTX 4080), a driver whose `nvidia-smi` reports **CUDA Version ≥ 13.3**, and **vvvv gamma 7.3** (also 7.2). You do not need the CUDA Toolkit to run the shipped DLL. You need the Toolkit only to rebuild the kernels.
+
+If Init Error says `unsupported toolchain` or `device kernel image is invalid`, update the GPU driver first.
+
+## What you get
+
+| Solver | Node | Behavior |
+|--------|------|----------|
+| All-pairs | `NBodyAllPairsSimulation` | Direct forces. Accurate. Cost grows with N². |
+| Barnes–Hut | `NBodyBarnesHutSimulation` | LBVH tree approximation. |
+| Grid field | `NBodyGridFieldSimulation`, `NBodyGridFieldBufferSimulation` | Uniform-grid monopole plus near field. Fastest path for large clouds. |
+
+Also included: CSV load into GPU buffers, sphere and torus start positions, mass-to-diameter, and closest-to-view-center.
+
+**Install today:** file reference to `lib\VL.NBody.CUDA.dll`. A public NuGet package is not ready.
 
 ## Credits
 
-Stabilization research that fed into this library came out of **[Axel Voigt](https://www.digs-ils.phd/research/research-groups/axel-voigt)’s math seminar** (DIGS-ILS); the project owner joined as lecturer and ran the seminar with him.
+Stabilization research in this library comes from work with **[Axel Voigt](https://www.digs-ils.phd/research/research-groups/axel-voigt)** (DIGS-ILS).
 
 | Team | People | Source used here |
 |------|--------|------------------|
-| **Group #1** (Forbes / cosmology) | Mehmet Emir Karasar · Burak Kaan Ozalp · Sinan Cavusoglu | [SinanCavusoglu/nBodyModelingSeminar](https://github.com/SinanCavusoglu/nBodyModelingSeminar) ([@SinanCavusoglu](https://github.com/SinanCavusoglu)) |
-| **Group #2** (FMM / Bitcoin particle study) | Alexander Benedix Robles ([@alexanderbenedix](https://github.com/alexanderbenedix)) | Presentation + `money_fmm_playground` (no public FMM repo found; profile credited) |
+| **Group #1** (Forbes / cosmology) | Mehmet Emir Karasar · Burak Kaan Ozalp · Sinan Cavusoglu | [SinanCavusoglu/nBodyModelingSeminar](https://github.com/SinanCavusoglu/nBodyModelingSeminar) |
+| **Group #2** (FMM / Bitcoin particle study) | Alexander Benedix Robles ([@alexanderbenedix](https://github.com/alexanderbenedix)) | Presentation + `money_fmm_playground` |
 
-Full names, seminar framing, and how to cite: **[`CREDITS.md`](CREDITS.md)**.
+Full names and how to cite: **[`CREDITS.md`](CREDITS.md)**.
 
 ---
 
@@ -33,7 +47,7 @@ Full names, seminar framing, and how to cite: **[`CREDITS.md`](CREDITS.md)**.
 
 ### What “standalone CUDA validation” means
 
-It is **not** something students need for class work. It is a **command-line GPU check outside Gamma** (`scripts\validate_physics.ps1` → `NBodyValidate`) that compares Barnes–Hut vs all-pairs and catches bugs like “corner collapse.” We also keep a small CUDA sanity build under `cuda/`.
+It is a **command-line GPU check outside Gamma** (`scripts\validate_physics.ps1` → `NBodyValidate`) that compares Barnes–Hut with all-pairs and catches bugs like “corner collapse.” We also keep a small CUDA sanity build under `cuda/`.
 
 **Do you need it?** Only if you change physics kernels / C# solver and want a regression gate before opening Gamma. Day-to-day patches already prove CUDA works on this machine. Details: [`scripts/README-validate.md`](scripts/README-validate.md).
 
@@ -43,14 +57,14 @@ Ship a **working public NuGet** so anyone can add `VL.NBody.CUDA` from Gamma’s
 
 ---
 
-## For students (Gamma beginners)
+## Use in vvvv gamma
 
 ### What you need
 
 1. **Windows** PC with an **NVIDIA** GPU (Turing or newer — e.g. 20-series / 30 / 40).
 2. **NVIDIA driver** with `nvidia-smi` → **CUDA Version ≥ 13.3** (update Game Ready / Studio driver if lower).
 3. **vvvv gamma** 7.2 or 7.3 installed.
-4. This repository cloned (or a zip from your tutor).
+4. This repository cloned.
 5. In Gamma, packages you will typically use with the demos:
    - **VL.Stride** (graphics)
    - **VL.Fuse** (particle rendering)
@@ -61,7 +75,7 @@ You do **not** need to install the CUDA Toolkit or Visual Studio unless you rebu
 ### Add the library (file reference — current supported way)
 
 1. Quit Gamma if it is open (rebuilds lock the DLL).
-2. Confirm these files exist after a build (tutors usually ship them in `lib\`):
+2. Confirm these files exist (a normal clone already contains them in `lib\`):
    - `lib\VL.NBody.CUDA.dll`
    - `lib\bh_cub_sort.dll` (needed for Barnes–Hut at larger counts)
 3. Open Gamma → create or open a `.vl` document.
